@@ -1,0 +1,60 @@
+# Development Status — VaultShield
+
+> Live dashboard of implementation and verification status as of **December 23, 2026** (commit `64c561d`, `v1.1.0`, `versionCode = 3`).
+> Allowed statuses: `NOT STARTED`, `IN PROGRESS`, `PARTIALLY COMPLETED`, `COMPLETED`, `BLOCKED`, `NEEDS TESTING`, `VERIFIED`.
+
+## Overall Summary
+
+| Metric | Value |
+| --- | --- |
+| Current Branch | `main` (in sync with `origin/main`) |
+| Latest Merge Commit | `64c561d596586cf4a71d6f308316b21856519d1e` (PR #3) |
+| App Version | `1.1.0` (`versionCode = 3`) |
+| Latest GitHub Actions CI | Run `51253374164` — **SUCCESS** (unit tests, lint, screenshot recording, debug APK) |
+| Signed Release APK / AAB | **Skipped** (`SKIP_RELEASE: true` — signing secrets not configured) |
+| Production Source | 43 Kotlin files / 10,271 LOC |
+| Automated Tests | 9 test files / 1,153 LOC / 50 `@Test` cases |
+| Physical Device QA | `NOT STARTED` |
+
+## Phase Status Overview
+
+| Phase | Scope | Status | Notes |
+| --- | --- | --- | --- |
+| Phase 1 | Foundation, Crypto, Calculator Gate, Dual Vault, Disguise | `VERIFIED` | Unit/Robolectric/CI green; StrongBox & launcher alias UX still need physical check. |
+| Phase 2 | Encrypted Media Vault, Viewers, Secret Notes, Trash | `NEEDS TESTING` | Code complete; 100 MB video, PDF, `adb shell` leak check & unlock-time trash purge pending. |
+| Phase 3 | Real-Time App Locker & Biometric Binding | `NEEDS TESTING` | Decision engine verified; `<500 ms` OEM latency, battery & biometric invalidation tests pending. |
+| Phase 4 | Incoming Call Locker & Live Preview | `PARTIALLY COMPLETED` | Decision engine verified; missing Call Lock intruder capture/pattern option & real dialer QA. |
+| Phase 5 | Intruder Selfie, `.pvault` Backup, CI & Release | `PARTIALLY COMPLETED` | Unit tests & CI debug green; backup thumbnail/dedup gaps, baseline goldens & signing secrets pending. |
+| Phase 6 (`v1.1.0`) | Security, Reliability & UX Hardening (S1–S9, F1–F4, U1–U7) | `VERIFIED` | Merged via PR #3; hardware-dependent checks tracked in Phase 7. |
+| Phase 7 | Documentation System, Audit Debt & Physical Device QA | `IN PROGRESS` | Permanent documentation suite being established; code-audit fixes & physical QA remain. |
+| Phase 8 (`v2.0.0`) | Post-Launch (Per-Contact Call Lock via `CallScreeningService`) | `NOT STARTED` | Deferred to post-launch. |
+
+## Feature / Module Status
+
+| Module / Area | Status | Evidence / Remaining Work |
+| --- | --- | --- |
+| Calculator Engine (`DEG`/`RAD`, scientific) | `VERIFIED` | 6/6 tests in `CalculatorEngineTest`; Roborazzi screenshots pass. |
+| Key Hierarchy & `VaultKeyEnvelope` (S1) | `VERIFIED` | 3/3 tests in `VaultKeyEnvelopeTest`; 8/8 in `PinHasherTest`; StrongBox hardware test pending. |
+| Monotonic `LockoutClock` (S6) | `VERIFIED` | 3/3 tests in `LockoutClockTest`. |
+| Room + SQLCipher Real/Decoy Isolation | `VERIFIED` | 3/3 tests in `VaultDatabaseRobolectricTest`; schema `1.json` exported. |
+| Launcher Icon Disguise (`AppIconSwitcher`) | `NEEDS TESTING` | Implemented in manifest & switcher; needs OEM launcher verification. |
+| Media Import/Export & Locked Queue (`MediaImportWorker`) | `NEEDS TESTING` | Code complete; needs physical E2E locked-import & OEM Photo Picker delete check. |
+| Zero-Leak Viewers (Coil 3, Media3, `EncryptedPdfViewer`) | `NEEDS TESTING` | Code complete; needs physical 100 MB video scrubbing, PDF test & `adb shell` leak audit. |
+| 30-Day Recycle Bin (`TrashPurgeWorker`) | `PARTIALLY COMPLETED` | Works while unlocked; expired trash is not purged on unlock when worker runs locked. |
+| Real-Time App Locker (`AppLockMonitorService`) | `NEEDS TESTING` | 5/5 tests in `AppLockDecisionEngineTest`; physical latency/drain/reboot check pending. |
+| Biometric `CryptoObject` Invalidation (S7) | `NEEDS TESTING` | Implemented in `BiometricCryptoHelper`; needs physical enrollment-change test. |
+| Incoming Call Locker (`CallLockOverlayManager`) | `PARTIALLY COMPLETED` | 4/4 tests in `CallLockDecisionEngineTest`; no intruder selfie on Call Lock, no Pattern, untracked scope, needs real dialer QA. |
+| Intruder Selfie (`IntruderCameraCapture`) | `PARTIALLY COMPLETED` | Wired in Calculator Gate & App Lock; missing in Call Lock; camera hardware test pending. |
+| `.pvault` v2 Streaming Backup / Verify / Restore | `PARTIALLY COMPLETED` | 7/7 tests in `EncryptedBackupManagerTest`; omits thumbnails, no note/folder dedup, `verifyBackup` buffer not zeroized. |
+| Corrupted Prefs Safe Recovery (`EncryptedPrefsStore`) | `NEEDS TESTING` | UI screenshot tested; DataStore recovery after file deletion needs Robolectric test. |
+| GitHub Actions Debug CI & Lint | `VERIFIED` | Run `51253374164` succeeded (`testDebugUnitTest`, `lintDebug`, `recordRoborazziDebug`, `assembleDebug`). |
+| Roborazzi Regression Gating | `PARTIALLY COMPLETED` | CI runs `recordRoborazziDebug` (not `verifyRoborazziDebug`); no baseline PNGs committed. |
+| Signed Release APK / AAB | `BLOCKED` | GitHub Secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) not configured. |
+| Google Play Store Submission | `BLOCKED` | Requires signed AAB, physical QA matrix, FGS `specialUse` demo video, and Play Console account. |
+| Per-Contact Call Lock (V2) | `NOT STARTED` | Post-launch roadmap item. |
+
+## Verified Blockers & Open Risks
+
+1. **Release Signing Secrets Missing:** CI skips `assembleRelease` and `bundleRelease` until repository secrets are added.
+2. **Physical Device Validation Not Performed:** All hardware-dependent claims (StrongBox, biometric re-enrollment, OEM Call Lock, `<500 ms` App Lock, R8 reflection, zero plaintext `adb` check, multi-GB backup memory) remain unverified.
+3. **Minor Security/Reliability Audit Findings:** Documented in [TASK_TRACKER.md](TASK_TRACKER.md) (`TASK-002` through `TASK-010`).

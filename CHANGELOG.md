@@ -1,0 +1,81 @@
+# Changelog — VaultShield
+
+Chronological record of meaningful changes committed to this repository. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
+
+---
+
+## [Unreleased] — Phase 7 (Documentation & Audit Remediation)
+### Added (2026-12-23)
+- Permanent GitHub-centric documentation suite: `AGENTS.md`, `SESSION_HANDOFF.md`, `PROJECT_CONTEXT.md`, `REQUIREMENTS.md`, `DEVELOPMENT_STATUS.md`, `DEVELOPMENT_PLAN.md`, `TASK_TRACKER.md`, `TECHNICAL_ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_DOCUMENTATION.md`, `DECISION_LOG.md`, `TESTING_DOCUMENTATION.md`, `DEPLOYMENT_GUIDE.md`, and `CHANGELOG.md`.
+- Expanded `README.md` with installation, environment setup, build/test/deploy commands, and links to all documentation files.
+
+### Discovered (Audit Findings — Not Yet Fixed)
+- Unused legacy `appLockPinHash`, `appLockPinSalt`, `appLockPinIterations` fields in `EncryptedPrefsStore.kt`.
+- `CallLockOverlayManager` omits Intruder Selfie capture, Pattern option, and lifecycle-managed coroutine scope.
+- `TrashPurgeWorker` only purges when unlocked; no purge triggered on vault unlock.
+- `.pvault` v2 backup omits thumbnails (`thumbFileName`), lacks note/folder dedup on repeated restores, and does not zeroize the `verifyBackup` buffer.
+- CI runs `recordRoborazziDebug` rather than `verifyRoborazziDebug` (no baseline goldens committed).
+- Signed release APK/AAB CI step is skipped until release keystore GitHub Secrets are configured.
+
+---
+
+## [1.1.0] (`versionCode = 3`) — 2026-12-23
+**Commit:** `12b0d55` (merged via PR #3 `64c561d`) — *Security, Reliability & UX Hardening*
+
+### Added
+- **S1:** Two-factor PIN-bound `VaultKeyEnvelope` (PBKDF2 600k + Keystore `vaultWrapAead`), Tink `ECIES_P256` hybrid sealing for locked-state background imports and intruder selfies, split `prefsAead` vs `vaultWrapAead` keysets.
+- **S2:** Streaming `.pvault` v2 backup via Tink `AesGcmHkdfStreaming` (4 KB segments).
+- **S3:** Isolated `vault_blobs_real/` and `vault_blobs_decoy/`, per-vault independent media keys, Decoy-safe Settings with App Lock & Call Lock tabs hidden.
+- **S4:** Atomic Room restore transaction with blob rollback, media duplicate skipping, and automatic orphan `.enc` cleanup.
+- **S5:** Non-destructive `CorruptedPrefsRecoveryScreen` + redundant `vault_keys_shadow.pb` shadow key backup.
+- **S6:** Monotonic reboot-aware `LockoutClock` (`elapsedRealtime()` + `BOOT_COUNT`).
+- **S7:** `BiometricCryptoHelper` binding `BiometricPrompt` to a Keystore key invalidated on new biometric enrollment, plus warning dialog in Settings.
+- **F1:** Data-loss warning, last-backup timestamp, and **Verify Backup** action.
+- **F2:** **Change Master PIN** flow and automatic Recovery Key rotation after use.
+- **F3:** Zero-temp-file in-app `EncryptedPdfViewerDialog` (`PdfRenderer` + `StorageManager.openProxyFileDescriptor`).
+- **F4:** Long-press multi-select, Move to Folder, and bulk Trash in `VaultScreen`.
+- **Tests:** `LockoutClockTest`, `VaultKeyEnvelopeTest`, expanded `EncryptedBackupManagerTest`, `CalculatorEngineTest`, `PinHasherTest`, and `VaultShieldScreenshotTest` (50/50 tests pass).
+- **Docs:** Initial `README.md` and `PRIVACY_POLICY.md`.
+
+### Changed / Hardened
+- **S6:** Enforced 6–12 digit PINs and OWASP 600,000 PBKDF2-HMAC-SHA256 iterations (up from 210,000).
+- **S8:** Backup KDF minimum 600,000 iterations and 12+ character passphrase.
+- **S9:** 60-second external picker background auto-lock timeout and `ClipDescription.EXTRA_IS_SENSITIVE` on copied Recovery Key.
+- **U1–U7:** Single-salt fast calculator eval, quiet lockout mode, real `RAD`/`DEG` toggle, long-press `=` recovery trigger, import retry/notification, leftover-originals warning dialog, disguise limits note, interactive drag-pattern setup, and landscape calculator layout.
+
+### Breaking Changes
+- `.pvault` format upgraded to **v2**; v1 backup files are rejected by the v2 reader.
+- Vault PINs now require **6–12 digits** and no standalone vault PIN hash is stored.
+
+---
+
+## [1.0.1] — 2026-12-23
+**Commit:** `786a39d` (merged via PR #2 `16003e8`) — *Audit Fixes*
+
+### Added
+- `CallLockBiometricActivity` translucent trampoline for biometric unlock on incoming calls.
+- `MediaImportWorker` for crash-safe background SAF imports via WorkManager.
+- `EncryptedBackupManagerTest` and expanded `VaultShieldScreenshotTest`.
+
+### Fixed
+- Security, feature, lint, and UI audit findings across `MainActivity`, `AppLockOverlayActivity`, `CallLockOverlayManager`, `EncryptedBackupManager`, `EncryptedPrefsStore`, `VaultPermissionChecker`, `KeyHierarchyManager`, `CalculatorGateScreen`, `SettingsScreen`, `VaultScreen`, `EncryptedMediaDataSource`, and `themes.xml`.
+- Moved adaptive launcher/disguise mipmaps from `mipmap-anydpi-v26` to `mipmap-anydpi`.
+
+---
+
+## [1.0.0] (`versionCode = 1`) — 2026-12-23
+**Commit:** `b62a88f` (merged via PR #1 `10ebe83`) — *Initial VaultShield App & CI Setup*
+
+### Added
+- Complete initial VaultShield Android application (`compileSdk = 36`, `targetSdk = 36`, `minSdk = 29`, Kotlin `2.1.21`, Jetpack Compose + Material 3, Room + SQLCipher, Tink, DataStore, Media3, Coil 3, WorkManager, CameraX).
+- `.github/workflows/android-ci.yml` CI workflow and `.agents/environment.json`.
+- Initial Room schema `1.json`, ProGuard/R8 rules, `backup_rules.xml`, `data_extraction_rules.xml`.
+- Initial unit, Robolectric, and Roborazzi screenshot tests.
+
+---
+
+## [0.0.0] — 2026-12-22
+**Commit:** `69a1032`
+
+### Added
+- Uploaded original technical & product blueprint: `Application Bio Data — VaultShield.pdf`.

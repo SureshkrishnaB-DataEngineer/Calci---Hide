@@ -50,6 +50,19 @@ class KeyHierarchyManager(context: Context) {
         }
     }
 
+    /**
+     * Non-destructive helper for recovering v1.0.x SQLCipher DB passphrases encrypted directly
+     * under `prefsAead` with legacy domain-separated AAD (`vault_real_db_key` / `vault_decoy_db_key`).
+     */
+    fun unwrapLegacyPassphrase(wrappedBase64: String, aadLabel: String): ByteArray? {
+        if (wrappedBase64.isBlank()) return null
+        return runCatching {
+            val cipherBytes = java.util.Base64.getDecoder().decode(wrappedBase64)
+            val aad = aadLabel.toByteArray(java.nio.charset.StandardCharsets.UTF_8)
+            getAead().decrypt(cipherBytes, aad)
+        }.getOrNull()
+    }
+
     private fun createAead(keysetName: String): Aead {
         val keysetHandle = AndroidKeysetManager.Builder()
             .withSharedPref(appContext, keysetName, KEYSET_PREFS_NAME)

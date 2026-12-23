@@ -140,8 +140,26 @@ data class VaultPrefsData(
     val lockoutBootCount: Int = 0,
     val lastScreenOffMillis: Long = 0L,
     val pendingIntruderLogs: List<PendingIntruderLog> = emptyList(),
-    val pendingImports: List<PendingVaultItemImport> = emptyList()
-)
+    val pendingImports: List<PendingVaultItemImport> = emptyList(),
+    // Legacy v1.0.x read-only migration fields (populated only if decrypting a v1 prefs file)
+    val primaryPinHash: String = "",
+    val primaryPinSalt: String = "",
+    val primaryPinIterations: Int = 210_000,
+    val decoyPinHash: String = "",
+    val decoyPinSalt: String = "",
+    val decoyPinIterations: Int = 210_000,
+    val recoveryKeyHash: String = "",
+    val recoveryKeySalt: String = "",
+    val wrappedRealDbKeyBase64: String = "",
+    val wrappedDecoyDbKeyBase64: String = ""
+) {
+    fun hasLegacyV1Vault(): Boolean {
+        return isSetupComplete &&
+            realVaultEnvelopeBase64.isBlank() &&
+            wrappedRealDbKeyBase64.isNotBlank() &&
+            primaryPinHash.isNotBlank()
+    }
+}
 
 sealed interface PrefsLoadState {
     data object Loading : PrefsLoadState
@@ -149,40 +167,65 @@ sealed interface PrefsLoadState {
     data class Corrupted(val reason: String, val hasShadowKeys: Boolean) : PrefsLoadState
 }
 
-private class EncryptedVaultPrefsSerializer(
-    private val aead: Aead
-) : Serializer<VaultPrefsData> {
+internal object PrefsCryptoCodec {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
 
+    val PREFS_AAD_V2: ByteArray = "vaultshield_prefs_v2".toByteArray(StandardCharsets.UTF_8)
+    val PREFS_AAD_V1: ByteArray = "vaultshield_prefs_v1".toByteArray(StandardCharsets.UTF_8)
+
+    /**
+     * Decrypts a `vault_prefs.pb` payload non-destructively:
+     * tries `v2` AAD first, then falls back to `v1` AAD so v1.0.x upgrades never trigger
+     * a false corruption screen or orphan existing SQLCipher databases.
+     */
+    fun decryptPrefsBytes(encrypted: ByteArray, aead: Aead): VaultPrefsData {
+        val decrypted = try {
+            aead.decrypt(encrypted, PREFS_AAD_V2)
+        } catch (_: Exception) {
+            aead.decrypt(encrypted, PREFS_AAD_V1)
+        }
+        return try {
+            json.decodeFromString(
+                VaultPrefsData.serializer(),
+                String(decrypted, StandardCharsets.UTF_8)
+            )
+        } finally {
+            decrypted.fill(0)
+        }
+    }
+
+    fun encryptPrefsBytes(data: VaultPrefsData, aead: Aead): ByteArray {
+        val raw = json.encodeToString(VaultPrefsData.serializer(), data)
+            .toByteArray(StandardCharsets.UTF_8)
+        return try {
+            aead.encrypt(raw, PREFS_AAD_V2)
+        } finally {
+            raw.fill(0)
+        }
+    }
+}
+
+private class EncryptedVaultPrefsSerializer(
+    private val aead: Aead
+) : Serializer<VaultPrefsData> {
     override val defaultValue: VaultPrefsData = VaultPrefsData()
 
     override suspend fun readFrom(input: InputStream): VaultPrefsData {
         return try {
             val encrypted = input.readBytes()
             if (encrypted.isEmpty()) return defaultValue
-            val decrypted = aead.decrypt(encrypted, PREFS_AAD)
-            json.decodeFromString(
-                VaultPrefsData.serializer(),
-                String(decrypted, StandardCharsets.UTF_8)
-            )
+            PrefsCryptoCodec.decryptPrefsBytes(encrypted, aead)
         } catch (e: Exception) {
             throw CorruptionException("Unable to decrypt vault_prefs.pb", e)
         }
     }
 
     override suspend fun writeTo(t: VaultPrefsData, output: OutputStream) {
-        val raw = json.encodeToString(VaultPrefsData.serializer(), t)
-            .toByteArray(StandardCharsets.UTF_8)
-        val encrypted = aead.encrypt(raw, PREFS_AAD)
-        raw.fill(0)
+        val encrypted = PrefsCryptoCodec.encryptPrefsBytes(t, aead)
         output.write(encrypted)
-    }
-
-    companion object {
-        private val PREFS_AAD = "vaultshield_prefs_v2".toByteArray(StandardCharsets.UTF_8)
     }
 }
 
@@ -260,14 +303,55 @@ class EncryptedPrefsStore(
     }
 
     /**
+     * Creates a timestamped non-destructive backup copy of the current `vault_prefs.pb` file.
+     */
+    fun backupCurrentPrefsFile(tag: String = "backup"): File? {
+        val prefsFile = appContext.dataStoreFile(FILE_NAME)
+        if (!prefsFile.exists() || prefsFile.length() == 0L) return null
+        return runCatching {
+            val dest = File(prefsFile.parentFile, "$FILE_NAME.${tag}_${System.currentTimeMillis()}")
+            prefsFile.copyTo(dest, overwrite = true)
+            check(dest.exists() && dest.length() == prefsFile.length())
+            dest
+        }.getOrNull()
+    }
+
+    /**
+     * Lists preserved `vault_prefs.pb.corrupt_*` / `vault_prefs.pb.v1_backup_*` backups (newest first).
+     */
+    fun findRecoverablePrefsBackups(): List<File> {
+        val prefsDir = appContext.dataStoreFile(FILE_NAME).parentFile ?: return emptyList()
+        if (!prefsDir.isDirectory) return emptyList()
+        return prefsDir.listFiles()
+            .orEmpty()
+            .filter {
+                it.isFile &&
+                    it.length() > 0L &&
+                    (it.name.startsWith("$FILE_NAME.corrupt_") || it.name.startsWith("$FILE_NAME.v1_backup_"))
+            }
+            .sortedByDescending { it.lastModified() }
+    }
+
+    /**
+     * Attempts read-only decryption of a preserved prefs backup using v2 then v1 AAD.
+     * Never modifies or deletes the backup file.
+     */
+    fun tryRecoverPrefsFromFile(backupFile: File): VaultPrefsData? {
+        if (!backupFile.isFile || backupFile.length() == 0L) return null
+        return runCatching {
+            val encrypted = backupFile.readBytes()
+            PrefsCryptoCodec.decryptPrefsBytes(encrypted, aead)
+        }.getOrNull()
+    }
+
+    /**
      * Explicit user-triggered recovery from `vault_keys_shadow.pb` — preserves wrapped vault keys.
      */
     suspend fun recoverFromShadowOrThrow(): VaultPrefsData {
         val shadow = loadShadowKeys() ?: error("No intact shadow key backup found.")
         val prefsFile = appContext.dataStoreFile(FILE_NAME)
-        val corruptBackup = File(prefsFile.parentFile, "$FILE_NAME.corrupt_${System.currentTimeMillis()}")
+        backupCurrentPrefsFile("corrupt")
         if (prefsFile.exists()) {
-            prefsFile.copyTo(corruptBackup, overwrite = true)
             prefsFile.delete()
         }
         return dataStore.updateData {
@@ -287,9 +371,12 @@ class EncryptedPrefsStore(
 
     /**
      * Only invoked after explicit user confirmation (`RESET`). Never called automatically (S5).
+     * Always preserves a backup copy of `vault_prefs.pb` before deleting so legacy DB keys
+     * remain recoverable if existing SQLCipher database files are still present on disk.
      */
     suspend fun resetCorruptedStoreForReSetup() {
         val prefsFile = appContext.dataStoreFile(FILE_NAME)
+        backupCurrentPrefsFile("corrupt")
         if (prefsFile.exists()) prefsFile.delete()
         dataStore.updateData { VaultPrefsData() }
     }

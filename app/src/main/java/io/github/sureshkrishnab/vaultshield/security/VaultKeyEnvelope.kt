@@ -78,6 +78,15 @@ object VaultKeyEnvelope {
         return HybridKeyPairJson(publicKeysetJson = pubJson, privateKeysetJson = privJson)
     }
 
+    fun publicKeysetFromPrivate(privateKeysetJson: String): String {
+        HybridConfig.register()
+        val privateHandle = TinkJsonProtoKeysetFormat.parseKeyset(
+            privateKeysetJson,
+            InsecureSecretKeyAccess.get()
+        )
+        return TinkJsonProtoKeysetFormat.serializeKeysetWithoutSecret(privateHandle.publicKeysetHandle)
+    }
+
     fun sealWithPublicKey(publicKeysetJson: String, plaintext: ByteArray, contextInfo: ByteArray): String {
         HybridConfig.register()
         val pubHandle = TinkJsonProtoKeysetFormat.parseKeysetWithoutSecret(publicKeysetJson)

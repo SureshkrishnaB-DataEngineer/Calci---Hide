@@ -108,4 +108,37 @@ class VaultDatabaseRobolectricTest {
         realDb.hiddenAppDao().deleteByPackage("com.whatsapp")
         assertTrue(realDb.hiddenAppDao().getAll().isEmpty())
     }
+
+    @Test
+    fun openAndVerifyEncrypted_rejectsEmptyKeyWithoutDeletingFile() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath("test_empty_key.db").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(32) { 0x42 })
+        }
+        val result = VaultDatabase.openAndVerifyEncrypted(context, "test_empty_key.db", ByteArray(0))
+        assertTrue(result is VaultOpenResult.Failure)
+        assertEquals(
+            DatabaseFailureReason.INVALID_KEY,
+            (result as VaultOpenResult.Failure).diagnostics.failureReason
+        )
+        assertTrue("Existing DB file must not be deleted", dbFile.exists())
+        dbFile.delete()
+    }
+
+    @Test
+    fun openAndVerifyEncrypted_detectsPlainSqliteHeaderWithoutDeletingFile() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath("test_plain_sqlite.db").apply {
+            parentFile?.mkdirs()
+            writeBytes("SQLite format 3\u0000dummy-header-bytes".toByteArray(Charsets.US_ASCII))
+        }
+        val result = VaultDatabase.openAndVerifyEncrypted(context, "test_plain_sqlite.db", ByteArray(32) { 7 })
+        assertTrue(result is VaultOpenResult.Failure)
+        val diag = (result as VaultOpenResult.Failure).diagnostics
+        assertEquals(DatabaseFileFormat.PLAIN_SQLITE, diag.headerFormat)
+        assertEquals(DatabaseFailureReason.PLAIN_SQLITE_DETECTED, diag.failureReason)
+        assertTrue("Plain SQLite DB file must be preserved untouched", dbFile.exists())
+        dbFile.delete()
+    }
 }

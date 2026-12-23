@@ -83,3 +83,11 @@ Records significant technical and architectural decisions, alternatives consider
 - **Selected Approach:** Permanent docs (`AGENTS.md`, `SESSION_HANDOFF.md`, etc.) maintained alongside code commits.
 - **Reason:** Enables seamless takeover by any developer or AI agent with zero prior conversation context.
 - **Consequences:** Every meaningful change must update affected docs in the same logical commit.
+
+### `ADR-011` — Eager SQLCipher Open Verification & Non-Destructive `v1.0.x → v1.1.0` Recovery
+- **Date:** 2026-12-23 (Phase 7)
+- **Problem:** `v1.1.0` changed `PREFS_AAD` from `"vaultshield_prefs_v1"` to `"vaultshield_prefs_v2"` with no fallback and dropped legacy DB key fields. Upgrading forced users to reset prefs while leaving `vault_real.db` encrypted with the old key, causing `SQLiteNotADatabaseException (code 26)` on `SELECT COUNT(*) FROM sqlite_schema;`. Decoy rotation also deleted only `.db` without sidecars, and lazy Room opens crashed Compose collectors.
+- **Alternatives:** (a) Delete/recreate DB automatically on code 26 (unacceptable data loss); (b) Suppress the exception; (c) Dual-AAD `v2→v1` prefs decryption, seamless DB key migration preserving the original SQLCipher key, eager verified open (`openAndVerifyEncrypted`), read-only header diagnostics, backup-first sidecar archival (`recovery_backups/`), and `DatabaseErrorRecoveryScreen`.
+- **Selected Approach:** Option (c).
+- **Reason:** Zero data loss, preserves existing encrypted databases, fixes both the root upgrade break and stale sidecar hazards, and surfaces actionable safe diagnostics without logging keys.
+- **Consequences:** Legacy `v1.0.x` fields remain in `VaultPrefsData` solely for read-only migration until cleared after upgrade. Physical-device testing with real `libsqlcipher.so` is still required.

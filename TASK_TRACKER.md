@@ -8,6 +8,7 @@
 | Task ID | Description | Priority | Dependencies | Phase | Status | Completed Date |
 | --- | --- | --- | --- | --- | --- | --- |
 | `TASK-001` | Audit entire repository and establish permanent 15-file documentation system in GitHub. | P0 | None | Phase 7 | `COMPLETED` | 2026-12-23 |
+| `TASK-015` | Fix critical SQLCipher `SQLiteNotADatabaseException` (code 26): dual-AAD `v2→v1` prefs decryption, seamless `v1.0.x` DB key migration, eager verified open (`openAndVerifyEncrypted`), `DatabaseErrorRecoveryScreen`, safe sidecar archival, passphrase zeroize-on-close, double-tap unlock guard, and 12 new tests. | P0 | `TASK-001` | Phase 7 | `NEEDS TESTING` | — *(code & 62/62 JVM/Robolectric tests pass; physical-device SQLCipher runtime test pending)* |
 | `TASK-002` | Remove unused legacy `appLockPinHash`, `appLockPinSalt`, `appLockPinIterations` fields from `EncryptedPrefsStore.kt` (keeping `ignoreUnknownKeys = true` for backward compatibility). | P2 | `TASK-001` | Phase 7 | `NOT STARTED` | — |
 | `TASK-003` | Wire `IntruderCameraCapture` on 3rd failed PIN attempt in `CallLockOverlayManager.kt` and replace ad-hoc `CoroutineScope(Dispatchers.Main)` with a lifecycle-managed scope cancelled on `dismissOverlay()`. | P1 | `TASK-001` | Phase 7 | `NOT STARTED` | — |
 | `TASK-004` | Add Robolectric test covering `EncryptedPrefsStore.recoverFromShadowOrThrow()` after real `vault_prefs.pb` corruption/deletion to verify `DataStore` recovers cleanly (or recreate `DataStore` safely if cached failure persists). | P1 | `TASK-001` | Phase 7 | `NOT STARTED` | — |

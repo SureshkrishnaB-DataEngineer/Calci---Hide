@@ -4,7 +4,17 @@ Chronological record of meaningful changes committed to this repository. Format 
 
 ---
 
-## [Unreleased] — Phase 7 (Documentation & Audit Remediation)
+## [Unreleased] — Phase 7 (Documentation, SQLCipher Fix & Audit Remediation)
+### Fixed (2026-12-23) — SQLCipher `SQLiteNotADatabaseException: file is not a database (code 26)`
+- **Root Cause Identified:**
+  1. **Primary (`v1.0.x → v1.1.0` upgrade break):** `EncryptedPrefsStore.kt` changed `PREFS_AAD` from `"vaultshield_prefs_v1"` to `"vaultshield_prefs_v2"` with no fallback, and removed `wrappedRealDbKeyBase64` / `wrappedDecoyDbKeyBase64`. Upgrading caused `CorruptedPrefsRecoveryScreen` with no shadow keys; clicking `RESET` deleted `vault_prefs.pb` while leaving `databases/vault_real.db` and `vault_decoy.db` on disk. Re-setup then generated a brand-new random 32-byte DB key, causing SQLCipher to throw `SQLiteNotADatabaseException (code 26)` on `SELECT COUNT(*) FROM sqlite_schema;`.
+  2. **Secondary (Decoy rotation stale sidecars):** `MainActivity.kt` called `getDatabasePath(DECOY_DB_NAME).delete()` without removing `-wal`, `-shm`, or `-journal` sidecars.
+  3. **Secondary (Lazy DB open & double-tap race):** `VaultDatabase.openEncrypted()` built Room lazily with no controlled error handling (crashing Compose collectors), did not reject empty passphrases or plain SQLite files, did not zeroize `passphraseCopy` on close, and `MainActivity.onEqualsCandidatePin` had no concurrency guard against rapid double-taps.
+  4. **Previous vs. New Behavior:** Previously, `v1.0.x` prefs triggered a false corruption screen, `resetCorruptedStoreForReSetup()` deleted `vault_prefs.pb` without backup, and code-26 errors crashed the app. Now, `v1.0.x` prefs decrypt non-destructively via `v2 → v1` AAD fallback and preserve the exact DB key across upgrade; all DB opens verify `SELECT COUNT(*) FROM sqlite_schema;` inside `openAndVerifyEncrypted()`; failures show `DatabaseErrorRecoveryScreen` without modifying or deleting any DB file; Decoy rotation and explicit reset always create a verified backup copy in `recovery_backups/` first and remove stale sidecars.
+- **Files Created:** `VaultDatabaseDiagnostics.kt`, `DatabaseErrorRecoveryScreen.kt`, `VaultDatabaseDiagnosticsTest.kt`, `PrefsMigrationAndRecoveryTest.kt`.
+- **Files Modified:** `VaultDatabase.kt`, `EncryptedPrefsStore.kt`, `KeyHierarchyManager.kt`, `VaultKeyEnvelope.kt`, `VaultShieldApplication.kt`, `MainActivity.kt`, `VaultDatabaseRobolectricTest.kt`, `VaultShieldScreenshotTest.kt`.
+- **Verification:** `gradle testDebugUnitTest lintDebug recordRoborazziDebug assembleDebug --stacktrace` — **BUILD SUCCESSFUL** (**62/62 tests passing**, 0 failures, 0 lint errors). Physical-device SQLCipher runtime verification against an existing encrypted DB remains `NEEDS TESTING`.
+
 ### Added (2026-12-23)
 - Permanent GitHub-centric documentation suite: `AGENTS.md`, `SESSION_HANDOFF.md`, `PROJECT_CONTEXT.md`, `REQUIREMENTS.md`, `DEVELOPMENT_STATUS.md`, `DEVELOPMENT_PLAN.md`, `TASK_TRACKER.md`, `TECHNICAL_ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_DOCUMENTATION.md`, `DECISION_LOG.md`, `TESTING_DOCUMENTATION.md`, `DEPLOYMENT_GUIDE.md`, and `CHANGELOG.md`.
 - Expanded `README.md` with installation, environment setup, build/test/deploy commands, and links to all documentation files.

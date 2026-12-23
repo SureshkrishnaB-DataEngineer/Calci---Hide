@@ -2,7 +2,7 @@
 
 > Authoritative record of automated test coverage, CI results, known testing gaps, and mandatory physical-device verification matrix.
 
-## 1. Automated Test Suite Inventory (50 `@Test` Cases)
+## 1. Automated Test Suite Inventory (62 `@Test` Cases)
 
 All tests live under `app/src/test/java/io/github/sureshkrishnab/vaultshield/`.
 
@@ -15,26 +15,28 @@ All tests live under `app/src/test/java/io/github/sureshkrishnab/vaultshield/`.
 | `security/PinHasherTest.kt` | 8 | JUnit 4 | Hash/verify round-trip, unique salts, null/corrupt handling, recovery key format/normalization, exponential backoff, 3rd-failure intruder trigger, 6–12 digit PIN rule, 600k & 12-char backup constants. |
 | `security/VaultKeyEnvelopeTest.kt` | 3 | JUnit 4 | Wrap/unwrap requiring exact PIN key + AAD, Tink `ECIES_P256` hybrid seal/open per-file DEK, `VaultStreamCipher.fromRawKey()` isolation. |
 | `data/backup/EncryptedBackupManagerTest.kt` | 7 | JUnit 4 | v2 streaming export/verify/import & duplicate skipping, short passphrase rejection, `<600k` iteration rejection, invalid magic header, wrong passphrase staging cleanup, >5 MB manifest rejection, Tink `StreamingAead` round-trip. |
-| `data/local/VaultDatabaseRobolectricTest.kt` | 3 | Robolectric + SQLCipher | Real vs. Decoy DB isolation, folders/items/trash lifecycle, locked apps & intruder logs. |
-| `ui/VaultShieldScreenshotTest.kt` | 11 | Roborazzi + Robolectric | Calculator Gate, Initial Setup, App Lock Overlay, Call Lock Screen, App Lock Screen, Settings Screen, Calculator Gate (`1.3×` font), Call Lock (`1.3×` font), Vault Screen, Corrupted Prefs Recovery Screen, Decoy Settings Screen. |
-| **Total** | **50** | | **1,153 lines of test code** |
+| `data/local/PrefsMigrationAndRecoveryTest.kt` | 4 | JUnit 4 + Tink | Dual-AAD `v2→v1` prefs decryption preserving legacy DB keys, `v2` round-trip, wrong-key rejection, `publicKeysetFromPrivate` hybrid round-trip. |
+| `data/local/VaultDatabaseDiagnosticsTest.kt` | 5 | JUnit 4 | Missing/empty/plain/encrypted header detection, sidecar reporting & hex key redaction, failure classification, non-destructive `createSafetyBackup`, backup-first `archiveDatabaseAndSidecars`. |
+| `data/local/VaultDatabaseRobolectricTest.kt` | 5 | Robolectric | Real vs. Decoy DB isolation, folders/items/trash lifecycle, locked apps & intruder logs, empty-key refusal without deleting file, plain-SQLite header refusal without deleting file. |
+| `ui/VaultShieldScreenshotTest.kt` | 12 | Roborazzi + Robolectric | Calculator Gate, Initial Setup, App Lock Overlay, Call Lock Screen, App Lock Screen, Settings Screen, Calculator Gate (`1.3×`), Call Lock (`1.3×`), Vault Screen, Corrupted Prefs Recovery Screen, Decoy Settings Screen, Database Error Recovery Screen. |
+| **Total** | **62** | | **0 failures, 0 skipped** |
 
-## 2. Latest Verified CI Execution
+## 2. Latest Verified Test Executions
 
+### Local Gradle Verification (2026-12-23, SQLCipher fix)
+- **Command:** `gradle testDebugUnitTest lintDebug recordRoborazziDebug assembleDebug --stacktrace`
+- **Result:** **BUILD SUCCESSFUL** in `3m 25s`
+- **Tests:** **62 tests, 0 failures, 0 skipped** (all 11 XML reports verified)
+- **Lint:** `lintDebug` passed (0 errors)
+- **Screenshot:** `databaseErrorRecovery_screenshot.png` recorded and visually inspected
+- **APK:** `app/build/outputs/apk/debug/app-debug.apk` built cleanly
+
+### GitHub Actions CI (pre-fix baseline `64c561d`)
 - **Workflow:** `.github/workflows/android-ci.yml` (*Android CI*)
-- **Run ID:** `51253374164` (`main`, commit `64c561d596586cf4a71d6f308316b21856519d1e`)
-- **Date:** 2026-12-23T05:08:44Z → 05:11:26Z (2m 42s)
-- **Conclusion:** **SUCCESS**
-- **Commands executed:**
-  - `gradle testDebugUnitTest lintDebug recordRoborazziDebug --stacktrace` → **BUILD SUCCESSFUL** (1m 38s)
-  - `gradle assembleDebug --stacktrace` → **BUILD SUCCESSFUL** (16s)
-- **Artifacts uploaded:**
-  - `vaultshield-screenshots` (`960,396` bytes)
-  - `vaultshield-debug-apk` (`25,719,163` bytes)
-- **Skipped step:**
-  - `assembleRelease` & `bundleRelease` skipped (`SKIP_RELEASE: true` — release signing secrets not configured).
+- **Run ID:** `51253374164` (`main`, commit `64c561d596586cf4a71d6f308316b21856519d1e`) — **SUCCESS** (`2m 42s`, 50 tests at that commit)
+- **Skipped step:** `assembleRelease` & `bundleRelease` (`SKIP_RELEASE: true` — signing secrets not configured).
 
-*Note:* This documentation-only audit session did not re-run Gradle locally because no source code was modified; CI run `51253374164` is the latest verified run on HEAD `64c561d`.
+*Note:* Robolectric unit tests cannot execute Android native `libsqlcipher.so` directly on the JVM, so real SQLCipher `nativeKey` / `SELECT COUNT(*) FROM sqlite_schema;` verification against an encrypted DB file must be performed on a physical Android device or emulator (`TASK-012` / `TASK-015`).
 
 ## 3. Running Tests Locally
 

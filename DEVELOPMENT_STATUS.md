@@ -10,10 +10,10 @@
 | Current Branch | `main` (in sync with `origin/main`) |
 | Latest Merge Commit | `64c561d596586cf4a71d6f308316b21856519d1e` (PR #3) |
 | App Version | `1.1.0` (`versionCode = 3`) |
-| Latest GitHub Actions CI | Run `51253374164` — **SUCCESS** (unit tests, lint, screenshot recording, debug APK) |
+| Latest GitHub Actions CI | Run `51253374164` (on `64c561d`) — **SUCCESS**; Local Gradle suite — **SUCCESS** (62/62 tests, lint, screenshots, debug APK) |
 | Signed Release APK / AAB | **Skipped** (`SKIP_RELEASE: true` — signing secrets not configured) |
-| Production Source | 43 Kotlin files / 10,271 LOC |
-| Automated Tests | 9 test files / 1,153 LOC / 50 `@Test` cases |
+| Production Source | 45 Kotlin files under `app/src/main/java/` (added `VaultDatabaseDiagnostics.kt`, `DatabaseErrorRecoveryScreen.kt`) |
+| Automated Tests | 11 test files / 62 `@Test` cases (0 failures, 0 skipped) |
 | Physical Device QA | `NOT STARTED` |
 
 ## Phase Status Overview

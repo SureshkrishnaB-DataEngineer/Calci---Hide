@@ -344,4 +344,35 @@ class VaultShieldScreenshotTest {
         }
         composeRule.onRoot().captureRoboImage()
     }
+
+    @Test
+    fun databaseErrorRecovery_screenshot() {
+        composeRule.setContent {
+            VaultShieldTheme(themeMode = ThemeMode.LIGHT) {
+                io.github.sureshkrishnab.vaultshield.ui.settings.DatabaseErrorRecoveryScreen(
+                    vaultLabel = "Real Vault",
+                    diagnostics = io.github.sureshkrishnab.vaultshield.data.local.DatabaseDiagnostics(
+                        dbName = "vault_real.db",
+                        fileExists = true,
+                        sizeBytes = 40960L,
+                        headerFormat = io.github.sureshkrishnab.vaultshield.data.local.DatabaseFileFormat.ENCRYPTED_OR_UNKNOWN,
+                        hasWalFile = true,
+                        hasShmFile = false,
+                        hasJournalFile = false,
+                        failureReason = io.github.sureshkrishnab.vaultshield.data.local.DatabaseFailureReason.WRONG_KEY_OR_VERSION_MISMATCH,
+                        errorClass = "SQLiteNotADatabaseException",
+                        errorMessage = "file is not a database (code 26)",
+                        legacyPrefsBackupCount = 1
+                    ),
+                    hasRecoverableLegacyBackup = true,
+                    onRetry = {},
+                    onCreateSafetyBackup = {},
+                    onAttemptLegacyKeyRecovery = {},
+                    onBackToCalculator = {},
+                    onConfirmBackupAndReset = {}
+                )
+            }
+        }
+        composeRule.onRoot().captureRoboImage()
+    }
 }

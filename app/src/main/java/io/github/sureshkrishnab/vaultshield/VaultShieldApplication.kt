@@ -8,7 +8,10 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import coil3.ImageLoader
 import io.github.sureshkrishnab.vaultshield.data.local.EncryptedPrefsStore
+import io.github.sureshkrishnab.vaultshield.data.local.ManagedVaultDatabase
 import io.github.sureshkrishnab.vaultshield.data.local.VaultDatabase
+import io.github.sureshkrishnab.vaultshield.data.local.VaultDatabaseDiagnostics
+import io.github.sureshkrishnab.vaultshield.data.local.VaultOpenResult
 import io.github.sureshkrishnab.vaultshield.security.IntruderCameraCapture
 import io.github.sureshkrishnab.vaultshield.security.KeyHierarchyManager
 import io.github.sureshkrishnab.vaultshield.security.SessionLockManager
@@ -29,13 +32,24 @@ import java.io.File
  */
 class ActiveVaultSession(
     val mode: VaultMode,
-    val database: VaultDatabase,
+    val managedDb: ManagedVaultDatabase,
     val blobsDir: File,
     val streamCipher: VaultStreamCipher,
     val mediaImportManager: MediaImportManager,
     val mediaExportManager: MediaExportManager,
     val imageLoader: ImageLoader
-)
+) {
+    val database: VaultDatabase
+        get() = managedDb.database
+}
+
+sealed interface VaultSessionOpenResult {
+    data class Success(val session: ActiveVaultSession) : VaultSessionOpenResult
+    data class Failure(
+        val mode: VaultMode,
+        val failure: VaultOpenResult.Failure
+    ) : VaultSessionOpenResult
+}
 
 class VaultShieldApplication : Application() {
 
@@ -65,6 +79,10 @@ class VaultShieldApplication : Application() {
 
     val intruderCameraCapture: IntruderCameraCapture by lazy {
         IntruderCameraCapture(this, intruderBlobsDir)
+    }
+
+    val dbBackupRootDir: File by lazy {
+        File(filesDir, VaultDatabaseDiagnostics.BACKUP_DIR_NAME).apply { mkdirs() }
     }
 
     @Volatile
@@ -105,26 +123,51 @@ class VaultShieldApplication : Application() {
     }
 
     @Synchronized
-    fun openVault(mode: VaultMode, keys: UnlockedVaultKeys): ActiveVaultSession {
+    fun openVault(mode: VaultMode, keys: UnlockedVaultKeys): VaultSessionOpenResult {
         require(mode != VaultMode.LOCKED) { "Cannot open vault in LOCKED mode" }
         closeActiveSession()
         val dbName = VaultDatabase.dbNameFor(mode)
-        val db = VaultDatabase.openEncrypted(this, dbName, keys.dbPassphrase)
-        val targetBlobsDir = if (mode == VaultMode.REAL) realBlobsDir else decoyBlobsDir
-        targetBlobsDir.mkdirs()
-        val cipher = VaultStreamCipher.fromRawKey(keys.mediaMasterKey)
-        val session = ActiveVaultSession(
-            mode = mode,
-            database = db,
-            blobsDir = targetBlobsDir,
-            streamCipher = cipher,
-            mediaImportManager = MediaImportManager(this, cipher, targetBlobsDir),
-            mediaExportManager = MediaExportManager(this, cipher, targetBlobsDir),
-            imageLoader = createZeroLeakImageLoader(this, targetBlobsDir, cipher)
-        )
-        activeSession = session
-        sessionLockManager.unlock(mode, keys)
-        return session
+        val backupCount = prefsStore.findRecoverablePrefsBackups().size
+        return when (val openResult = VaultDatabase.openAndVerifyEncrypted(this, dbName, keys.dbPassphrase, backupCount)) {
+            is VaultOpenResult.Failure -> {
+                sessionLockManager.lock()
+                VaultSessionOpenResult.Failure(mode = mode, failure = openResult)
+            }
+            is VaultOpenResult.Success -> {
+                val targetBlobsDir = if (mode == VaultMode.REAL) realBlobsDir else decoyBlobsDir
+                targetBlobsDir.mkdirs()
+                val cipher = VaultStreamCipher.fromRawKey(keys.mediaMasterKey)
+                val session = ActiveVaultSession(
+                    mode = mode,
+                    managedDb = openResult.managed,
+                    blobsDir = targetBlobsDir,
+                    streamCipher = cipher,
+                    mediaImportManager = MediaImportManager(this, cipher, targetBlobsDir),
+                    mediaExportManager = MediaExportManager(this, cipher, targetBlobsDir),
+                    imageLoader = createZeroLeakImageLoader(this, targetBlobsDir, cipher)
+                )
+                activeSession = session
+                sessionLockManager.unlock(mode, keys)
+                VaultSessionOpenResult.Success(session)
+            }
+        }
+    }
+
+    fun backupDatabaseForRecovery(mode: VaultMode): File? {
+        if (mode == VaultMode.LOCKED) return null
+        val dbFile = getDatabasePath(VaultDatabase.dbNameFor(mode))
+        return VaultDatabaseDiagnostics.createSafetyBackup(dbFile, dbBackupRootDir)
+    }
+
+    @Synchronized
+    fun archiveAndResetDatabase(mode: VaultMode): File? {
+        if (mode == VaultMode.LOCKED) return null
+        if (activeSession?.mode == mode) {
+            closeActiveSession()
+            sessionLockManager.lock()
+        }
+        val dbFile = getDatabasePath(VaultDatabase.dbNameFor(mode))
+        return VaultDatabaseDiagnostics.archiveDatabaseAndSidecars(dbFile, dbBackupRootDir)
     }
 
     @Synchronized
@@ -181,7 +224,7 @@ class VaultShieldApplication : Application() {
 
     @Synchronized
     private fun closeActiveSession() {
-        runCatching { activeSession?.database?.close() }
+        activeSession?.managedDb?.closeAndZeroize()
         activeSession = null
     }
 

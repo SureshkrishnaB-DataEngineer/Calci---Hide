@@ -60,6 +60,7 @@ import io.github.sureshkrishnab.vaultshield.ui.applock.AppLockScreen
 import io.github.sureshkrishnab.vaultshield.ui.calculator.CalculatorGateScreen
 import io.github.sureshkrishnab.vaultshield.ui.calllock.CallLockScreen
 import io.github.sureshkrishnab.vaultshield.ui.settings.CorruptedPrefsRecoveryScreen
+import io.github.sureshkrishnab.vaultshield.ui.settings.DatabaseErrorRecoveryScreen
 import io.github.sureshkrishnab.vaultshield.ui.settings.PermissionAction
 import io.github.sureshkrishnab.vaultshield.ui.settings.SettingsScreen
 import io.github.sureshkrishnab.vaultshield.ui.theme.VaultShieldTheme
@@ -75,12 +76,16 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : AppCompatActivity() {
 
     private var permissionRefreshTick by mutableIntStateOf(0)
     private var suppressNextAutoLock: Boolean = false
     private val importScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val unlockInFlight = AtomicBoolean(false)
+    private var pendingRetryKeysRef: Pair<VaultMode, UnlockedVaultKeys>? = null
+    private var pendingCandidatePinRef: CharArray? = null
 
     private val phoneStateLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -113,6 +118,9 @@ class MainActivity : AppCompatActivity() {
             var rotatedRecoveryKey by remember { mutableStateOf<String?>(null) }
             var showLeftoverOriginalsWarning by remember { mutableStateOf(false) }
             var recoveryError by remember { mutableStateOf<String?>(null) }
+            var dbErrorState by remember { mutableStateOf<VaultSessionOpenResult.Failure?>(null) }
+            var dbRecoveryStatus by remember { mutableStateOf<String?>(null) }
+            var hasRecoverableLegacyBackup by remember { mutableStateOf(false) }
             var nowElapsedMs by remember { mutableLongStateOf(LockoutClock.currentElapsedMs()) }
 
             val permissionsState = remember(permissionRefreshTick) {
@@ -201,7 +209,201 @@ class MainActivity : AppCompatActivity() {
 
                     VaultShieldTheme(themeMode = prefs.themeMode) {
                         val session = activeSession
-                        if (vaultMode == VaultMode.LOCKED || session == null) {
+                        val currentDbError = dbErrorState
+                        if (currentDbError != null) {
+                            val errMode = currentDbError.mode
+                            val vaultLabel = if (errMode == VaultMode.REAL) "Real Vault" else "Decoy Vault"
+                            DatabaseErrorRecoveryScreen(
+                                vaultLabel = vaultLabel,
+                                diagnostics = currentDbError.failure.diagnostics,
+                                statusMessage = dbRecoveryStatus,
+                                hasRecoverableLegacyBackup = hasRecoverableLegacyBackup,
+                                onRetry = {
+                                    val pending = pendingRetryKeysRef ?: return@DatabaseErrorRecoveryScreen
+                                    scope.launch(Dispatchers.IO) {
+                                        when (val openRes = app.openVault(pending.first, pending.second)) {
+                                            is VaultSessionOpenResult.Success -> {
+                                                if (pending.first == VaultMode.REAL) {
+                                                    flushPendingRealQueues(app, openRes.session, pending.second.hybridPrivateKeysetJson)
+                                                    app.cleanupOrphanBlobs(openRes.session)
+                                                }
+                                                clearPendingRetryKeys()
+                                                withContext(Dispatchers.Main) {
+                                                    dbErrorState = null
+                                                    dbRecoveryStatus = null
+                                                    hasRecoverableLegacyBackup = false
+                                                    activeSession = openRes.session
+                                                    selectedTab = 0
+                                                }
+                                            }
+                                            is VaultSessionOpenResult.Failure -> {
+                                                withContext(Dispatchers.Main) {
+                                                    dbErrorState = openRes
+                                                    dbRecoveryStatus = "Retry failed: ${openRes.failure.diagnostics.failureReason.displayTitle}."
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                onCreateSafetyBackup = {
+                                    scope.launch(Dispatchers.IO) {
+                                        val backupDir = app.backupDatabaseForRecovery(errMode)
+                                        withContext(Dispatchers.Main) {
+                                            dbRecoveryStatus = if (backupDir != null) {
+                                                "Verified safety backup saved in recovery_backups/${backupDir.name}."
+                                            } else {
+                                                "No existing database files found to back up."
+                                            }
+                                        }
+                                    }
+                                },
+                                onAttemptLegacyKeyRecovery = {
+                                    val pending = pendingRetryKeysRef ?: return@DatabaseErrorRecoveryScreen
+                                    scope.launch(Dispatchers.IO) {
+                                        val aadLabel = if (errMode == VaultMode.REAL) LEGACY_REAL_KEY_AAD else LEGACY_DECOY_KEY_AAD
+                                        var recoveredSession: ActiveVaultSession? = null
+                                        var recoveredDbKey: ByteArray? = null
+                                        for (backupFile in app.prefsStore.findRecoverablePrefsBackups()) {
+                                            val oldPrefs = app.prefsStore.tryRecoverPrefsFromFile(backupFile) ?: continue
+                                            val wrapped = if (errMode == VaultMode.REAL) {
+                                                oldPrefs.wrappedRealDbKeyBase64
+                                            } else {
+                                                oldPrefs.wrappedDecoyDbKeyBase64
+                                            }
+                                            val legacyKey = app.keyHierarchyManager.unwrapLegacyPassphrase(wrapped, aadLabel)
+                                                ?: continue
+                                            val candidateKeys = UnlockedVaultKeys(
+                                                dbPassphrase = legacyKey,
+                                                mediaMasterKey = pending.second.mediaMasterKey.copyOf(),
+                                                hybridPrivateKeysetJson = pending.second.hybridPrivateKeysetJson
+                                            )
+                                            when (val openRes = app.openVault(errMode, candidateKeys)) {
+                                                is VaultSessionOpenResult.Success -> {
+                                                    recoveredSession = openRes.session
+                                                    recoveredDbKey = legacyKey
+                                                    break
+                                                }
+                                                is VaultSessionOpenResult.Failure -> {
+                                                    candidateKeys.zeroize()
+                                                }
+                                            }
+                                        }
+                                        if (recoveredSession != null && recoveredDbKey != null) {
+                                            val finalKey = recoveredDbKey
+                                            val mediaCopy = pending.second.mediaMasterKey.copyOf()
+                                            val hybridPriv = pending.second.hybridPrivateKeysetJson
+                                            val pinChars = pendingCandidatePinRef?.copyOf()
+                                            try {
+                                                // Re-wrap the verified legacy DB key into the current v1.1.0 envelope
+                                                // so future unlocks & restarts open the recovered database seamlessly.
+                                                val encoder = Base64.getEncoder()
+                                                val saltBytes = runCatching {
+                                                    Base64.getDecoder().decode(prefs.vaultPinSaltBase64)
+                                                }.getOrNull()
+                                                if (pinChars != null && saltBytes != null && prefs.realVaultEnvelopeBase64.isNotBlank()) {
+                                                    val vaultWrapAead = app.keyHierarchyManager.getVaultWrapAead()
+                                                    val newPinDerived = PinHasher.deriveKey(
+                                                        pinChars,
+                                                        saltBytes,
+                                                        prefs.vaultPinIterations.coerceAtLeast(1)
+                                                    )
+                                                    try {
+                                                        val migratedBundle = VaultKeyBundle(
+                                                            dbPassphraseBase64 = encoder.encodeToString(finalKey),
+                                                            mediaMasterKeyBase64 = encoder.encodeToString(mediaCopy),
+                                                            hybridPrivateKeysetJson = hybridPriv
+                                                        )
+                                                        val aad = if (errMode == VaultMode.REAL) REAL_BUNDLE_AAD else DECOY_BUNDLE_AAD
+                                                        val newEnvelope = VaultKeyEnvelope.wrapBundle(
+                                                            bundle = migratedBundle,
+                                                            pinDerivedKey = newPinDerived,
+                                                            aadLabel = aad,
+                                                            keystoreAead = vaultWrapAead
+                                                        )
+                                                        app.prefsStore.update { curr ->
+                                                            if (errMode == VaultMode.REAL) {
+                                                                curr.copy(
+                                                                    realVaultEnvelopeBase64 = newEnvelope,
+                                                                    failedAttempts = 0,
+                                                                    lockoutDurationMs = 0L,
+                                                                    lockoutStartedElapsedMs = 0L,
+                                                                    lockoutBootCount = 0
+                                                                )
+                                                            } else {
+                                                                curr.copy(decoyVaultEnvelopeBase64 = newEnvelope)
+                                                            }
+                                                        }
+                                                    } finally {
+                                                        newPinDerived.fill(0)
+                                                    }
+                                                }
+                                            } finally {
+                                                pinChars?.fill('\u0000')
+                                                finalKey.fill(0)
+                                                mediaCopy.fill(0)
+                                            }
+                                            clearPendingRetryKeys()
+                                            withContext(Dispatchers.Main) {
+                                                dbErrorState = null
+                                                dbRecoveryStatus = null
+                                                hasRecoverableLegacyBackup = false
+                                                activeSession = recoveredSession
+                                                selectedTab = 0
+                                                Toast.makeText(
+                                                    this@MainActivity,
+                                                    "Legacy database key recovered & migrated! Export a .pvault backup.",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        } else {
+                                            withContext(Dispatchers.Main) {
+                                                dbRecoveryStatus = "No preserved prefs backup contained a matching key for ${currentDbError.failure.diagnostics.dbName}."
+                                                hasRecoverableLegacyBackup = false
+                                            }
+                                        }
+                                    }
+                                },
+                                onBackToCalculator = {
+                                    clearPendingRetryKeys()
+                                    dbErrorState = null
+                                    dbRecoveryStatus = null
+                                    hasRecoverableLegacyBackup = false
+                                },
+                                onConfirmBackupAndReset = {
+                                    val pending = pendingRetryKeysRef ?: return@DatabaseErrorRecoveryScreen
+                                    scope.launch(Dispatchers.IO) {
+                                        val archivedDir = app.archiveAndResetDatabase(errMode)
+                                        when (val openRes = app.openVault(pending.first, pending.second)) {
+                                            is VaultSessionOpenResult.Success -> {
+                                                clearPendingRetryKeys()
+                                                withContext(Dispatchers.Main) {
+                                                    dbErrorState = null
+                                                    dbRecoveryStatus = null
+                                                    hasRecoverableLegacyBackup = false
+                                                    activeSession = openRes.session
+                                                    selectedTab = 0
+                                                    Toast.makeText(
+                                                        this@MainActivity,
+                                                        if (archivedDir != null) {
+                                                            "Old DB backed up to recovery_backups/${archivedDir.name}. Fresh DB opened."
+                                                        } else {
+                                                            "Fresh encrypted database initialized."
+                                                        },
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                }
+                                            }
+                                            is VaultSessionOpenResult.Failure -> {
+                                                withContext(Dispatchers.Main) {
+                                                    dbErrorState = openRes
+                                                    dbRecoveryStatus = "Failed to initialize fresh database: ${openRes.failure.diagnostics.errorMessage}"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+                        } else if (vaultMode == VaultMode.LOCKED || session == null) {
                             val lockoutMs = LockoutClock.remainingMillis(
                                 prefs.lockoutDurationMs,
                                 prefs.lockoutStartedElapsedMs,
@@ -463,115 +665,200 @@ class MainActivity : AppCompatActivity() {
                                         LockoutClock.currentBootCount(this@MainActivity)
                                     )
                                     if (currLockout > 0L) return@CalculatorGateScreen
+                                    if (!unlockInFlight.compareAndSet(false, true)) return@CalculatorGateScreen
 
                                     scope.launch(Dispatchers.Default) {
-                                        val saltBytes = runCatching {
-                                            Base64.getDecoder().decode(prefs.vaultPinSaltBase64)
-                                        }.getOrNull() ?: return@launch
-                                        val vaultWrapAead = app.keyHierarchyManager.getVaultWrapAead()
-                                        // U1: Derive candidate key ONCE using the single shared salt
-                                        val pinKey = PinHasher.deriveKeyFromString(
-                                            candidate,
-                                            saltBytes,
-                                            prefs.vaultPinIterations.coerceAtLeast(1)
-                                        )
-                                        var unlockedMode: VaultMode? = null
-                                        var unlockedKeys: UnlockedVaultKeys? = null
                                         try {
-                                            val realKeys = VaultKeyEnvelope.unwrapBundle(
-                                                envelopeBase64 = prefs.realVaultEnvelopeBase64,
-                                                pinDerivedKey = pinKey,
-                                                aadLabel = REAL_BUNDLE_AAD,
-                                                keystoreAead = vaultWrapAead
-                                            )
-                                            if (realKeys != null) {
-                                                unlockedMode = VaultMode.REAL
-                                                unlockedKeys = realKeys
-                                            } else if (prefs.decoyVaultEnvelopeBase64.isNotBlank()) {
-                                                val decoyKeys = VaultKeyEnvelope.unwrapBundle(
-                                                    envelopeBase64 = prefs.decoyVaultEnvelopeBase64,
-                                                    pinDerivedKey = pinKey,
-                                                    aadLabel = DECOY_BUNDLE_AAD,
-                                                    keystoreAead = vaultWrapAead
-                                                )
-                                                if (decoyKeys != null) {
-                                                    unlockedMode = VaultMode.DECOY
-                                                    unlockedKeys = decoyKeys
-                                                }
-                                            }
-                                        } finally {
-                                            pinKey.fill(0)
-                                        }
+                                            var unlockedMode: VaultMode? = null
+                                            var unlockedKeys: UnlockedVaultKeys? = null
+                                            var isLegacyV1Unlock = false
 
-                                        if (unlockedMode != null && unlockedKeys != null) {
-                                            withContext(Dispatchers.IO) {
-                                                val opened = app.openVault(unlockedMode, unlockedKeys)
-                                                if (unlockedMode == VaultMode.REAL) {
-                                                    flushPendingRealQueues(app, opened, unlockedKeys.hybridPrivateKeysetJson)
-                                                    app.cleanupOrphanBlobs(opened)
-                                                }
-                                                app.prefsStore.update {
-                                                    it.copy(
-                                                        failedAttempts = 0,
-                                                        lockoutDurationMs = 0L,
-                                                        lockoutStartedElapsedMs = 0L,
-                                                        lockoutBootCount = 0,
-                                                        pendingIntruderLogs = if (unlockedMode == VaultMode.REAL) emptyList() else it.pendingIntruderLogs,
-                                                        pendingImports = if (unlockedMode == VaultMode.REAL) emptyList() else it.pendingImports
+                                            if (prefs.hasLegacyV1Vault()) {
+                                                // Seamless non-destructive unlock & upgrade for v1.0.x vaults
+                                                val realMatch = PinHasher.verifySecret(
+                                                    candidate,
+                                                    PinHasher.PinHashRecord(
+                                                        prefs.primaryPinHash,
+                                                        prefs.primaryPinSalt,
+                                                        prefs.primaryPinIterations
                                                     )
+                                                )
+                                                val decoyMatch = !realMatch &&
+                                                    prefs.decoyPinHash.isNotBlank() &&
+                                                    prefs.wrappedDecoyDbKeyBase64.isNotBlank() &&
+                                                    PinHasher.verifySecret(
+                                                        candidate,
+                                                        PinHasher.PinHashRecord(
+                                                            prefs.decoyPinHash,
+                                                            prefs.decoyPinSalt,
+                                                            prefs.decoyPinIterations
+                                                        )
+                                                    )
+                                                if (realMatch || decoyMatch) {
+                                                    val mode = if (realMatch) VaultMode.REAL else VaultMode.DECOY
+                                                    val wrapped = if (realMatch) prefs.wrappedRealDbKeyBase64 else prefs.wrappedDecoyDbKeyBase64
+                                                    val aad = if (realMatch) LEGACY_REAL_KEY_AAD else LEGACY_DECOY_KEY_AAD
+                                                    val dbKey = app.keyHierarchyManager.unwrapLegacyPassphrase(wrapped, aad)
+                                                    if (dbKey != null) {
+                                                        val mediaKey = VaultKeyEnvelope.generateRandomKey()
+                                                        val hybridPriv = if (mode == VaultMode.REAL) {
+                                                            VaultKeyEnvelope.generateHybridKeyPair()
+                                                        } else null
+                                                        unlockedMode = mode
+                                                        unlockedKeys = UnlockedVaultKeys(
+                                                            dbPassphrase = dbKey,
+                                                            mediaMasterKey = mediaKey,
+                                                            hybridPrivateKeysetJson = hybridPriv?.privateKeysetJson
+                                                        )
+                                                        isLegacyV1Unlock = true
+                                                    }
                                                 }
-                                                withContext(Dispatchers.Main) {
-                                                    activeSession = opened
-                                                    selectedTab = 0
-                                                    statusHint = null
+                                            } else {
+                                                val saltBytes = runCatching {
+                                                    Base64.getDecoder().decode(prefs.vaultPinSaltBase64)
+                                                }.getOrNull() ?: return@launch
+                                                val vaultWrapAead = app.keyHierarchyManager.getVaultWrapAead()
+                                                // U1: Derive candidate key ONCE using the single shared salt
+                                                val pinKey = PinHasher.deriveKeyFromString(
+                                                    candidate,
+                                                    saltBytes,
+                                                    prefs.vaultPinIterations.coerceAtLeast(1)
+                                                )
+                                                try {
+                                                    val realKeys = VaultKeyEnvelope.unwrapBundle(
+                                                        envelopeBase64 = prefs.realVaultEnvelopeBase64,
+                                                        pinDerivedKey = pinKey,
+                                                        aadLabel = REAL_BUNDLE_AAD,
+                                                        keystoreAead = vaultWrapAead
+                                                    )
+                                                    if (realKeys != null) {
+                                                        unlockedMode = VaultMode.REAL
+                                                        unlockedKeys = realKeys
+                                                    } else if (prefs.decoyVaultEnvelopeBase64.isNotBlank()) {
+                                                        val decoyKeys = VaultKeyEnvelope.unwrapBundle(
+                                                            envelopeBase64 = prefs.decoyVaultEnvelopeBase64,
+                                                            pinDerivedKey = pinKey,
+                                                            aadLabel = DECOY_BUNDLE_AAD,
+                                                            keystoreAead = vaultWrapAead
+                                                        )
+                                                        if (decoyKeys != null) {
+                                                            unlockedMode = VaultMode.DECOY
+                                                            unlockedKeys = decoyKeys
+                                                        }
+                                                    }
+                                                } finally {
+                                                    pinKey.fill(0)
                                                 }
                                             }
-                                        } else {
-                                            withContext(Dispatchers.IO) {
-                                                val nextFails = prefs.failedAttempts + 1
-                                                val penaltyMs = PinHasher.calculateLockoutDurationMillis(nextFails)
-                                                val lockoutState = LockoutClock.createLockout(
-                                                    durationMs = penaltyMs,
-                                                    bootCount = LockoutClock.currentBootCount(this@MainActivity)
-                                                )
-                                                app.prefsStore.update {
-                                                    it.copy(
-                                                        failedAttempts = nextFails,
-                                                        lockoutDurationMs = lockoutState.lockoutRemainingDurationMs,
-                                                        lockoutStartedElapsedMs = lockoutState.lockoutStartedElapsedMs,
-                                                        lockoutBootCount = lockoutState.lockoutBootCount
-                                                    )
+
+                                            if (unlockedMode != null && unlockedKeys != null) {
+                                                withContext(Dispatchers.IO) {
+                                                    when (val openRes = app.openVault(unlockedMode, unlockedKeys)) {
+                                                        is VaultSessionOpenResult.Success -> {
+                                                            val opened = openRes.session
+                                                            var migratedRecoveryKey: String? = null
+                                                            if (isLegacyV1Unlock && unlockedMode == VaultMode.REAL) {
+                                                                app.prefsStore.backupCurrentPrefsFile("v1_backup")
+                                                                migratedRecoveryKey = migrateLegacyV1RealVaultPrefs(app, candidate, unlockedKeys)
+                                                            }
+                                                            if (unlockedMode == VaultMode.REAL) {
+                                                                flushPendingRealQueues(app, opened, unlockedKeys.hybridPrivateKeysetJson)
+                                                                app.cleanupOrphanBlobs(opened)
+                                                            }
+                                                            app.prefsStore.update {
+                                                                it.copy(
+                                                                    failedAttempts = 0,
+                                                                    lockoutDurationMs = 0L,
+                                                                    lockoutStartedElapsedMs = 0L,
+                                                                    lockoutBootCount = 0,
+                                                                    pendingIntruderLogs = if (unlockedMode == VaultMode.REAL) emptyList() else it.pendingIntruderLogs,
+                                                                    pendingImports = if (unlockedMode == VaultMode.REAL) emptyList() else it.pendingImports
+                                                                )
+                                                            }
+                                                            unlockedKeys.zeroize()
+                                                            withContext(Dispatchers.Main) {
+                                                                dbErrorState = null
+                                                                dbRecoveryStatus = null
+                                                                hasRecoverableLegacyBackup = false
+                                                                if (migratedRecoveryKey != null) {
+                                                                    rotatedRecoveryKey = migratedRecoveryKey
+                                                                    Toast.makeText(
+                                                                        this@MainActivity,
+                                                                        "Migrated v1.0 vault safely! Save your new Recovery Key when you lock.",
+                                                                        Toast.LENGTH_LONG
+                                                                    ).show()
+                                                                }
+                                                                activeSession = opened
+                                                                selectedTab = 0
+                                                                statusHint = null
+                                                            }
+                                                        }
+                                                        is VaultSessionOpenResult.Failure -> {
+                                                            clearPendingRetryKeys()
+                                                            pendingRetryKeysRef = unlockedMode to unlockedKeys
+                                                            pendingCandidatePinRef = candidate.toCharArray()
+                                                            val hasBackup = app.prefsStore.findRecoverablePrefsBackups().any { file ->
+                                                                val p = app.prefsStore.tryRecoverPrefsFromFile(file) ?: return@any false
+                                                                val wrapped = if (unlockedMode == VaultMode.REAL) p.wrappedRealDbKeyBase64 else p.wrappedDecoyDbKeyBase64
+                                                                wrapped.isNotBlank()
+                                                            }
+                                                            withContext(Dispatchers.Main) {
+                                                                hasRecoverableLegacyBackup = hasBackup
+                                                                dbRecoveryStatus = null
+                                                                dbErrorState = openRes
+                                                            }
+                                                        }
+                                                    }
                                                 }
-                                                if (prefs.intruderSelfieEnabled &&
-                                                    PinHasher.shouldCaptureIntruderSelfie(nextFails) &&
-                                                    prefs.hybridPublicKeysetJson.isNotBlank()
-                                                ) {
-                                                    withContext(Dispatchers.Main) {
-                                                        app.intruderCameraCapture.captureEncryptedSelfie(
-                                                            lifecycleOwner = this@MainActivity,
-                                                            targetBlobsDir = app.intruderBlobsDir,
-                                                            streamCipher = null,
-                                                            hybridPublicKeysetJson = prefs.hybridPublicKeysetJson
-                                                        ) { blob, sealedDek ->
-                                                            val nowTs = System.currentTimeMillis()
-                                                            importScope.launch {
-                                                                app.prefsStore.update { curr ->
-                                                                    curr.copy(
-                                                                        pendingIntruderLogs = curr.pendingIntruderLogs +
-                                                                            PendingIntruderLog(
-                                                                                timestampMillis = nowTs,
-                                                                                targetSurface = "CalculatorGate",
-                                                                                failedAttempts = nextFails,
-                                                                                photoBlobName = blob,
-                                                                                sealedDekBase64 = sealedDek
-                                                                            )
-                                                                    )
+                                            } else {
+                                                withContext(Dispatchers.IO) {
+                                                    val nextFails = prefs.failedAttempts + 1
+                                                    val penaltyMs = PinHasher.calculateLockoutDurationMillis(nextFails)
+                                                    val lockoutState = LockoutClock.createLockout(
+                                                        durationMs = penaltyMs,
+                                                        bootCount = LockoutClock.currentBootCount(this@MainActivity)
+                                                    )
+                                                    app.prefsStore.update {
+                                                        it.copy(
+                                                            failedAttempts = nextFails,
+                                                            lockoutDurationMs = lockoutState.lockoutRemainingDurationMs,
+                                                            lockoutStartedElapsedMs = lockoutState.lockoutStartedElapsedMs,
+                                                            lockoutBootCount = lockoutState.lockoutBootCount
+                                                        )
+                                                    }
+                                                    if (prefs.intruderSelfieEnabled &&
+                                                        PinHasher.shouldCaptureIntruderSelfie(nextFails) &&
+                                                        prefs.hybridPublicKeysetJson.isNotBlank()
+                                                    ) {
+                                                        withContext(Dispatchers.Main) {
+                                                            app.intruderCameraCapture.captureEncryptedSelfie(
+                                                                lifecycleOwner = this@MainActivity,
+                                                                targetBlobsDir = app.intruderBlobsDir,
+                                                                streamCipher = null,
+                                                                hybridPublicKeysetJson = prefs.hybridPublicKeysetJson
+                                                            ) { blob, sealedDek ->
+                                                                val nowTs = System.currentTimeMillis()
+                                                                importScope.launch {
+                                                                    app.prefsStore.update { curr ->
+                                                                        curr.copy(
+                                                                            pendingIntruderLogs = curr.pendingIntruderLogs +
+                                                                                PendingIntruderLog(
+                                                                                    timestampMillis = nowTs,
+                                                                                    targetSurface = "CalculatorGate",
+                                                                                    failedAttempts = nextFails,
+                                                                                    photoBlobName = blob,
+                                                                                    sealedDekBase64 = sealedDek
+                                                                                )
+                                                                        )
+                                                                    }
                                                                 }
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
+                                        } finally {
+                                            unlockInFlight.set(false)
                                         }
                                     }
                                 }
@@ -1005,9 +1292,10 @@ class MainActivity : AppCompatActivity() {
                                                         decoyDbKey.fill(0)
                                                         decoyMediaKey.fill(0)
 
-                                                        // Clean old decoy files if rotating decoy vault keys
+                                                        // Safely back up & archive old decoy DB (including -wal/-shm/-journal sidecars)
+                                                        // so stale sidecar pages cannot trigger SQLiteNotADatabaseException (code 26).
                                                         runCatching {
-                                                            getDatabasePath(VaultDatabase.DECOY_DB_NAME).delete()
+                                                            app.archiveAndResetDatabase(VaultMode.DECOY)
                                                             app.decoyBlobsDir.listFiles().orEmpty().forEach { it.delete() }
                                                         }
 
@@ -1335,6 +1623,68 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun clearPendingRetryKeys() {
+        pendingRetryKeysRef?.second?.zeroize()
+        pendingRetryKeysRef = null
+        pendingCandidatePinRef?.fill('\u0000')
+        pendingCandidatePinRef = null
+    }
+
+    /**
+     * Upgrades a verified v1.0.x Real vault's prefs into the v1.1.0 two-factor `VaultKeyEnvelope`
+     * while preserving the EXACT same SQLCipher DB passphrase so `vault_real.db` stays intact.
+     */
+    private suspend fun migrateLegacyV1RealVaultPrefs(
+        app: VaultShieldApplication,
+        verifiedMasterPin: String,
+        keys: UnlockedVaultKeys
+    ): String {
+        val vaultWrapAead = app.keyHierarchyManager.getVaultWrapAead()
+        val encoder = Base64.getEncoder()
+        val sharedSalt = PinHasher.generateSalt()
+        val recoverySalt = PinHasher.generateSalt()
+        val bundle = VaultKeyBundle(
+            dbPassphraseBase64 = encoder.encodeToString(keys.dbPassphrase),
+            mediaMasterKeyBase64 = encoder.encodeToString(keys.mediaMasterKey),
+            hybridPrivateKeysetJson = keys.hybridPrivateKeysetJson
+        )
+        val pinDerived = PinHasher.deriveKeyFromString(verifiedMasterPin, sharedSalt, PinHasher.ITERATIONS)
+        val realEnvelope = try {
+            VaultKeyEnvelope.wrapBundle(bundle, pinDerived, REAL_BUNDLE_AAD, vaultWrapAead)
+        } finally {
+            pinDerived.fill(0)
+        }
+        val freshRecoveryKey = PinHasher.generateRecoveryKey()
+        val recDerived = PinHasher.deriveKeyFromString(
+            PinHasher.normalizeRecoveryKey(freshRecoveryKey),
+            recoverySalt,
+            PinHasher.ITERATIONS
+        )
+        val recoveryEnvelope = try {
+            VaultKeyEnvelope.wrapBundle(bundle, recDerived, RECOVERY_BUNDLE_AAD, vaultWrapAead)
+        } finally {
+            recDerived.fill(0)
+        }
+        val matchingPubKeyJson = keys.hybridPrivateKeysetJson?.let {
+            VaultKeyEnvelope.publicKeysetFromPrivate(it)
+        }.orEmpty()
+        app.prefsStore.update { curr ->
+            curr.copy(
+                vaultPinSaltBase64 = encoder.encodeToString(sharedSalt),
+                vaultPinIterations = PinHasher.ITERATIONS,
+                recoveryKeySaltBase64 = encoder.encodeToString(recoverySalt),
+                recoveryKeyIterations = PinHasher.ITERATIONS,
+                realVaultEnvelopeBase64 = realEnvelope,
+                recoveryVaultEnvelopeBase64 = recoveryEnvelope,
+                hybridPublicKeysetJson = matchingPubKeyJson.ifBlank { curr.hybridPublicKeysetJson },
+                primaryPinHash = "",
+                primaryPinSalt = "",
+                wrappedRealDbKeyBase64 = ""
+            )
+        }
+        return freshRecoveryKey
+    }
+
     override fun onResume() {
         super.onResume()
         suppressNextAutoLock = false
@@ -1348,6 +1698,7 @@ class MainActivity : AppCompatActivity() {
         }
         // Auto-lock and zeroize DB passphrases from RAM when leaving the app (skipping config changes)
         if (!isChangingConfigurations) {
+            clearPendingRetryKeys()
             (application as VaultShieldApplication).lockVault()
         }
     }
@@ -1356,5 +1707,7 @@ class MainActivity : AppCompatActivity() {
         private const val REAL_BUNDLE_AAD = "vault_real_bundle_v2"
         private const val DECOY_BUNDLE_AAD = "vault_decoy_bundle_v2"
         private const val RECOVERY_BUNDLE_AAD = "vault_recovery_bundle_v2"
+        private const val LEGACY_REAL_KEY_AAD = "vault_real_db_key"
+        private const val LEGACY_DECOY_KEY_AAD = "vault_decoy_db_key"
     }
 }

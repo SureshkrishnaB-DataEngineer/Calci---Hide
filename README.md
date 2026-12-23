@@ -37,8 +37,10 @@
   - Constant 4 KB segment memory via Tink `AesGcmHkdfStreaming` (`AES256_GCM_HKDF_4KB`).
   - Minimum 12-character passphrase and `600,000` PBKDF2 iterations.
   - Includes **Verify Backup**, last-backup timestamp, duplicate skipping for media items, atomic Room transactions with blob rollback, and automatic orphan `.enc` cleanup.
-- **Corrupted Settings Safe Recovery**
+- **Corrupted Settings & Database Safe Recovery**
   - Redundant shadow backup of wrapped key envelopes (`vault_keys_shadow.pb`) and an explicit recovery screen if `vault_prefs.pb` cannot be decrypted (never silently wipes keys).
+  - Non-destructive `v1.0.x → v1.1.0` settings migration preserves existing SQLCipher database keys across upgrades.
+  - Eager SQLCipher open verification with `DatabaseErrorRecoveryScreen` and verified backups under `recovery_backups/` prevents data loss or crashes if a database key mismatch (`SQLiteNotADatabaseException` code 26) or stale sidecar file occurs.
 - **Launcher Icon Disguise**
   - Switch between VaultShield, Calculator, Notes, and Weather `<activity-alias>` launcher icons.
   - *Disguise limit:* Android Settings → Apps, package name, app info, and system permission dialogs can still reveal the app's true identity.

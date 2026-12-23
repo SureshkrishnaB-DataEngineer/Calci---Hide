@@ -78,7 +78,7 @@ Records failed unlock attempts and encrypted front-camera snapshot references (R
 
 ## 3. Encrypted Jetpack DataStore (`vault_prefs.pb`)
 
-JSON-serialized `VaultPrefsData` encrypted with Tink `prefsAead` (`AES256_GCM`, AAD = `vaultshield_prefs_v2`).
+JSON-serialized `VaultPrefsData` encrypted with Tink `prefsAead` (`AES256_GCM`). Reads try AAD `vaultshield_prefs_v2` first and fall back read-only to `vaultshield_prefs_v1` (`PrefsCryptoCodec`) so `v1.0.x → v1.1.0` upgrades never trigger false corruption or orphan existing SQLCipher databases.
 
 | Field | Type | Default | Purpose |
 | --- | --- | --- | --- |
@@ -94,6 +94,7 @@ JSON-serialized `VaultPrefsData` encrypted with Tink `prefsAead` (`AES256_GCM`, 
 | `lockType` | `LockType` | `PIN` | `PIN` or `PATTERN` |
 | `patternHash` / `patternSalt` / `patternIterations` | `String` / `String` / `Int` | `""` / `""` / `600_000` | PBKDF2 hash of App Lock drag pattern |
 | `appLockPinHash` / `appLockPinSalt` / `appLockPinIterations` | `String` / `String` / `Int` | `""` / `""` / `600_000` | **LEGACY / UNUSED** (retained for JSON compatibility; slated for removal in `TASK-002`) |
+| `primaryPinHash` / `primaryPinSalt` / `primaryPinIterations`, `decoyPin*`, `recoveryKeyHash` / `recoveryKeySalt`, `wrappedRealDbKeyBase64`, `wrappedDecoyDbKeyBase64` | `String` / `Int` | `""` / `210_000` | **v1.0.x MIGRATION-ONLY** — populated only when decrypting a legacy `v1` prefs file so the original SQLCipher DB key can be preserved and upgraded into `v2` envelopes |
 | `biometricEnabled` | `Boolean` | `false` | Class 3 biometric toggle |
 | `biometricInvalidatedNotice` | `Boolean` | `false` | Set `true` on `KeyPermanentlyInvalidatedException` |
 | `activeDisguiseAlias` | `DisguiseAlias` | `DEFAULT` | `DEFAULT`, `CALCULATOR`, `NOTES`, `WEATHER` |
@@ -123,3 +124,8 @@ Written atomically (`.tmp` → rename) whenever `update()` saves a complete setu
 ## 5. Android SharedPreferences (Keysets Only)
 
 - `vaultshield_tink_keysets`: Contains Keystore-encrypted Tink keysets `vaultshield_aead_keyset` and `vaultshield_vault_wrap_keyset`. Excluded from backup/transfer via `backup_rules.xml` and `data_extraction_rules.xml`.
+
+## 6. Recovery Backup Layout (Non-Destructive)
+
+- `files/recovery_backups/<dbName>_<timestampMillis>/`: Created by `VaultDatabaseDiagnostics.createSafetyBackup()` and `archiveDatabaseAndSidecars()`. Stores size-verified copies of `.db`, `-wal`, `-shm`, and `-journal` files before any Decoy rotation or explicitly confirmed reset.
+- `files/datastore/vault_prefs.pb.corrupt_<ts>` and `vault_prefs.pb.v1_backup_<ts>`: Automatically saved before `resetCorruptedStoreForReSetup()` or `v1.0.x → v1.1.0` migration overwrites `vault_prefs.pb`.

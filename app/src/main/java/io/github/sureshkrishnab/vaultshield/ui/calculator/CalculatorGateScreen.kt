@@ -43,7 +43,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import android.content.ClipData
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -81,17 +85,24 @@ fun CalculatorGateScreen(
     var historyLine by remember { mutableStateOf("") }
     var scientificExpanded by remember { mutableStateOf(false) }
     var showRecoveryDialog by remember { mutableStateOf(false) }
+    var isDirectNumericEntry by remember { mutableStateOf(true) }
 
     fun appendToken(token: String) {
         if (expression == "Error") expression = ""
+        if (token.any { !it.isDigit() }) {
+            isDirectNumericEntry = false
+        }
         expression += token
     }
 
     fun evaluateOrUnlock() {
         if (expression.isBlank()) return
-        val candidatePin = CalculatorEngine.extractCandidatePin(expression)
+        val candidatePin = if (isDirectNumericEntry) {
+            CalculatorEngine.extractCandidatePin(expression)
+        } else {
+            null
+        }
         if (candidatePin != null) {
-            // Check PIN gate first; if it doesn't match, caller keeps user on calculator cleanly
             onEqualsCandidatePin(candidatePin)
         }
         when (val res = CalculatorEngine.evaluate(expression)) {
@@ -99,11 +110,13 @@ fun CalculatorGateScreen(
                 historyLine = "$expression ="
                 displayResult = res.formatted
                 expression = res.formatted
+                isDirectNumericEntry = false
             }
             is CalculatorEngine.EvalResult.Error -> {
                 historyLine = expression
                 displayResult = res.message
                 expression = ""
+                isDirectNumericEntry = true
             }
         }
     }
@@ -232,6 +245,7 @@ fun CalculatorGateScreen(
                         expression = ""
                         displayResult = "0"
                         historyLine = ""
+                        isDirectNumericEntry = true
                     }
                     CalcButton("⌫", "Backspace", Color(0xFF283042), Color.White, Modifier.weight(1f).height(68.dp), isBackspace = true) {
                         if (expression.isNotEmpty()) expression = expression.dropLast(1)
@@ -343,7 +357,8 @@ private fun InitialSetupScreen(
     var step by remember { mutableStateOf(0) } // 0 = PINs, 1 = Recovery Key backup
     var errorText by remember { mutableStateOf<String?>(null) }
     val recoveryKey = remember { PinHasher.generateRecoveryKey() }
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -492,7 +507,13 @@ private fun InitialSetupScreen(
                             )
                         }
                         OutlinedButton(
-                            onClick = { clipboard.setText(AnnotatedString(recoveryKey)) },
+                            onClick = {
+                                scope.launch {
+                                    clipboard.setClipEntry(
+                                        ClipEntry(ClipData.newPlainText("VaultShield Recovery Key", recoveryKey))
+                                    )
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Default.ContentCopy, contentDescription = null)

@@ -40,7 +40,7 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.UploadFile
@@ -123,7 +123,8 @@ fun VaultScreen(
     onSaveNote: (id: Long, title: String, body: String) -> Unit,
     onDeleteNote: (SecretNoteEntity) -> Unit,
     onCreateFolder: (name: String) -> Unit,
-    onDeleteFolder: (VaultFolderEntity) -> Unit
+    onDeleteFolder: (VaultFolderEntity) -> Unit,
+    onBeforeExternalLaunch: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -143,6 +144,7 @@ fun VaultScreen(
     ) { uris ->
         if (uris.isNotEmpty()) {
             onImportUris(uris, selectedFolderId) { pendingIntent ->
+                onBeforeExternalLaunch()
                 runCatching {
                     deleteRequestLauncher.launch(IntentSenderRequest.Builder(pendingIntent).build())
                 }
@@ -176,6 +178,7 @@ fun VaultScreen(
             when (selectedSection) {
                 VaultSection.MEDIA -> ExtendedFloatingActionButton(
                     onClick = {
+                        onBeforeExternalLaunch()
                         photoPickerLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                         )
@@ -184,7 +187,10 @@ fun VaultScreen(
                     text = { Text("Hide Media") }
                 )
                 VaultSection.DOCS -> ExtendedFloatingActionButton(
-                    onClick = { documentPickerLauncher.launch(arrayOf("*/*")) },
+                    onClick = {
+                        onBeforeExternalLaunch()
+                        documentPickerLauncher.launch(arrayOf("*/*"))
+                    },
                     icon = { Icon(Icons.Default.UploadFile, contentDescription = null) },
                     text = { Text("Hide File") }
                 )
@@ -193,7 +199,7 @@ fun VaultScreen(
                         editingNote = null
                         showNoteEditor = true
                     },
-                    icon = { Icon(Icons.Default.NoteAdd, contentDescription = null) },
+                    icon = { Icon(Icons.Default.EditNote, contentDescription = null) },
                     text = { Text("New Note") }
                 )
                 VaultSection.FOLDERS -> ExtendedFloatingActionButton(

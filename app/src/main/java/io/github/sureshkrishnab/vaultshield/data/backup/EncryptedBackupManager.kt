@@ -174,24 +174,28 @@ object EncryptedBackupManager {
                             dos.writeInt(nameBytes.size)
                             dos.write(nameBytes)
 
-                            // Write plaintext bytes to a temp stream counter? We know item.sizeBytes,
-                            // or compute exact length via channel/size before streaming.
-                            val plainTemp = File.createTempFile("pvault_", ".tmp")
-                            try {
-                                val exactLen = FileOutputStream(plainTemp).use { out ->
-                                    streamCipher.decryptToOutputStream(encFile, out, item.blobFileName)
-                                }
-                                dos.writeLong(exactLen)
-                                FileInputStream(plainTemp).use { fis ->
-                                    val buf = ByteArray(BUFFER_SIZE)
-                                    while (true) {
-                                        val read = fis.read(buf)
-                                        if (read <= 0) break
-                                        dos.write(buf, 0, read)
+                            // Stream directly through Tink SeekableByteChannel so zero plaintext temp files hit disk.
+                            // Tink requires one read() call before SeekableByteChannelDecrypter.size() can be queried.
+                            streamCipher.openSeekableDecryptChannel(encFile, item.blobFileName).use { channel ->
+                                val rawBuf = ByteArray(BUFFER_SIZE)
+                                val byteBuffer = java.nio.ByteBuffer.wrap(rawBuf)
+                                try {
+                                    byteBuffer.clear()
+                                    val firstRead = channel.read(byteBuffer)
+                                    val exactLen = if (firstRead <= 0) 0L else channel.size()
+                                    dos.writeLong(exactLen)
+                                    if (firstRead > 0) {
+                                        dos.write(rawBuf, 0, firstRead)
+                                        while (true) {
+                                            byteBuffer.clear()
+                                            val read = channel.read(byteBuffer)
+                                            if (read <= 0) break
+                                            dos.write(rawBuf, 0, read)
+                                        }
                                     }
+                                } finally {
+                                    rawBuf.fill(0)
                                 }
-                            } finally {
-                                plainTemp.delete()
                             }
                         }
                         dos.flush()

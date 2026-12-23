@@ -131,4 +131,165 @@ class VaultShieldScreenshotTest {
         }
         composeRule.onRoot().captureRoboImage()
     }
+
+    @Test
+    fun settingsScreen_screenshot() {
+        composeRule.setContent {
+            VaultShieldTheme(themeMode = ThemeMode.LIGHT) {
+                io.github.sureshkrishnab.vaultshield.ui.settings.SettingsScreen(
+                    prefs = io.github.sureshkrishnab.vaultshield.data.local.VaultPrefsData(
+                        isSetupComplete = true,
+                        biometricEnabled = true,
+                        intruderSelfieEnabled = true
+                    ),
+                    permissionsState = VaultPermissionsState(
+                        hasUsageAccess = true,
+                        hasOverlayPermission = true,
+                        hasPhoneStatePermission = true,
+                        hasNotificationPermission = true,
+                        hasCameraPermission = true,
+                        isBatteryUnrestricted = false
+                    ),
+                    intruderLogs = listOf(
+                        io.github.sureshkrishnab.vaultshield.data.local.IntruderLogEntity(
+                            id = 1L,
+                            timestampMillis = 1_735_000_000_000L,
+                            targetSurface = "CalculatorGate",
+                            failedAttempts = 3,
+                            photoBlobName = "intruder_demo.enc"
+                        )
+                    ),
+                    backupStatusMessage = null,
+                    imageLoader = null,
+                    onSelectDisguiseAlias = {},
+                    onSelectThemeMode = {},
+                    onToggleBiometric = {},
+                    onToggleIntruderSelfie = {},
+                    onSetDecoyPin = {},
+                    onSetPattern = {},
+                    onClearIntruderLogs = {},
+                    onExportBackup = { _, _ -> },
+                    onImportBackup = { _, _ -> },
+                    onRequestPermissionsAction = {},
+                    onLockVaultNow = {}
+                )
+            }
+        }
+        composeRule.onRoot().captureRoboImage()
+    }
+
+    @Test
+    fun calculatorGate_fontScale130_screenshot() {
+        composeRule.setContent {
+            val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(
+                    density = baseDensity.density,
+                    fontScale = 1.3f
+                )
+            ) {
+                VaultShieldTheme(themeMode = ThemeMode.DARK) {
+                    CalculatorGateScreen(
+                        isSetupComplete = true,
+                        lockoutRemainingSeconds = 0L,
+                        statusHint = null,
+                        onEqualsCandidatePin = {},
+                        onRecoverWithKey = { _, _ -> },
+                        onCompleteInitialSetup = { _, _, _ -> }
+                    )
+                }
+            }
+        }
+        composeRule.onRoot().captureRoboImage()
+    }
+
+    @Test
+    fun callLockScreen_fontScale130_screenshot() {
+        composeRule.setContent {
+            val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(
+                    density = baseDensity.density,
+                    fontScale = 1.3f
+                )
+            ) {
+                VaultShieldTheme(themeMode = ThemeMode.LIGHT) {
+                    CallLockScreen(
+                        callLockEnabled = true,
+                        permissionsState = VaultPermissionsState(
+                            hasUsageAccess = true,
+                            hasOverlayPermission = true,
+                            hasPhoneStatePermission = false,
+                            hasNotificationPermission = true,
+                            hasCameraPermission = false,
+                            isBatteryUnrestricted = true
+                        ),
+                        onToggleCallLock = {},
+                        onRequestPhoneStatePermission = {},
+                        onOpenOverlaySettings = {}
+                    )
+                }
+            }
+        }
+        composeRule.onRoot().captureRoboImage()
+    }
+
+    @Test
+    fun vaultScreen_screenshot() {
+        com.google.crypto.tink.streamingaead.StreamingAeadConfig.register()
+        val keyset = com.google.crypto.tink.KeysetHandle.generateNew(
+            com.google.crypto.tink.KeyTemplates.get("AES256_GCM_HKDF_4KB")
+        )
+        val streamingAead = keyset.getPrimitive(
+            com.google.crypto.tink.RegistryConfiguration.get(),
+            com.google.crypto.tink.StreamingAead::class.java
+        )
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val imageLoader = coil3.ImageLoader.Builder(context).build()
+
+        composeRule.setContent {
+            VaultShieldTheme(themeMode = ThemeMode.LIGHT) {
+                io.github.sureshkrishnab.vaultshield.ui.vault.VaultScreen(
+                    vaultMode = io.github.sureshkrishnab.vaultshield.security.VaultMode.REAL,
+                    activeItems = listOf(
+                        io.github.sureshkrishnab.vaultshield.data.local.VaultItemEntity(
+                            id = 1L,
+                            mediaType = io.github.sureshkrishnab.vaultshield.data.local.VaultMediaType.DOCUMENT,
+                            originalName = "passport_scan.pdf",
+                            mimeType = "application/pdf",
+                            blobFileName = "doc-1.enc",
+                            sizeBytes = 512_000L
+                        )
+                    ),
+                    trashedItems = emptyList(),
+                    notes = listOf(
+                        io.github.sureshkrishnab.vaultshield.data.local.SecretNoteEntity(
+                            id = 1L,
+                            title = "Backup Recovery",
+                            body = "Stored securely inside SQLCipher"
+                        )
+                    ),
+                    folders = listOf(
+                        io.github.sureshkrishnab.vaultshield.data.local.VaultFolderEntity(
+                            id = 1L,
+                            name = "ID Documents"
+                        )
+                    ),
+                    imageLoader = imageLoader,
+                    blobsDir = java.io.File(context.filesDir, "vault_blobs"),
+                    streamCipher = io.github.sureshkrishnab.vaultshield.security.VaultStreamCipher(streamingAead),
+                    onImportUris = { _, _, _ -> },
+                    onMoveToTrash = {},
+                    onRestoreFromTrash = {},
+                    onDeletePermanently = {},
+                    onUnhideItem = {},
+                    onSaveNote = { _, _, _ -> },
+                    onDeleteNote = {},
+                    onCreateFolder = {},
+                    onDeleteFolder = {}
+                )
+            }
+        }
+        composeRule.onRoot().captureRoboImage()
+    }
 }

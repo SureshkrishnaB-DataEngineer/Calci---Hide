@@ -3,8 +3,11 @@ package io.github.sureshkrishnab.vaultshield.ui.settings
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +29,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CameraFront
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Restore
@@ -37,9 +41,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,12 +56,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil3.ImageLoader
+import coil3.compose.AsyncImage
 import io.github.sureshkrishnab.vaultshield.data.local.DisguiseAlias
 import io.github.sureshkrishnab.vaultshield.data.local.IntruderLogEntity
 import io.github.sureshkrishnab.vaultshield.data.local.ThemeMode
@@ -63,6 +75,7 @@ import io.github.sureshkrishnab.vaultshield.data.local.VaultPrefsData
 import io.github.sureshkrishnab.vaultshield.permissions.VaultPermissionChecker
 import io.github.sureshkrishnab.vaultshield.permissions.VaultPermissionsState
 import io.github.sureshkrishnab.vaultshield.security.PinHasher
+import io.github.sureshkrishnab.vaultshield.vault.EncryptedBlobRef
 import java.text.DateFormat
 import java.util.Date
 
@@ -72,6 +85,7 @@ fun SettingsScreen(
     permissionsState: VaultPermissionsState,
     intruderLogs: List<IntruderLogEntity>,
     backupStatusMessage: String?,
+    imageLoader: ImageLoader? = null,
     onSelectDisguiseAlias: (DisguiseAlias) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleBiometric: (Boolean) -> Unit,
@@ -82,14 +96,17 @@ fun SettingsScreen(
     onExportBackup: (uri: Uri, passphrase: String) -> Unit,
     onImportBackup: (uri: Uri, passphrase: String) -> Unit,
     onRequestPermissionsAction: (PermissionAction) -> Unit,
-    onLockVaultNow: () -> Unit
+    onLockVaultNow: () -> Unit,
+    onBeforeExternalLaunch: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showDecoyDialog by remember { mutableStateOf(false) }
     var showPatternDialog by remember { mutableStateOf(false) }
     var showLogsDialog by remember { mutableStateOf(false) }
+    var viewingSelfieBlob by remember { mutableStateOf<String?>(null) }
     var pendingBackupUri by remember { mutableStateOf<Uri?>(null) }
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingRestoreConfirm by remember { mutableStateOf<Pair<Uri, String>?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -216,7 +233,10 @@ fun SettingsScreen(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
-                        onClick = { exportLauncher.launch("vaultshield-backup.pvault") },
+                        onClick = {
+                            onBeforeExternalLaunch()
+                            exportLauncher.launch("vaultshield-backup.pvault")
+                        },
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.Backup, contentDescription = null)
@@ -224,7 +244,10 @@ fun SettingsScreen(
                         Text("Export")
                     }
                     OutlinedButton(
-                        onClick = { restoreLauncher.launch(arrayOf("*/*")) },
+                        onClick = {
+                            onBeforeExternalLaunch()
+                            restoreLauncher.launch(arrayOf("*/*"))
+                        },
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.Restore, contentDescription = null)
@@ -336,20 +359,39 @@ fun SettingsScreen(
                 if (intruderLogs.isEmpty()) {
                     Text("No failed-attempt alerts recorded.")
                 } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(intruderLogs, key = { it.id }) { log ->
-                            Column {
-                                Text(log.targetSurface, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "${log.failedAttempts} failed attempts • ${DateFormat.getDateTimeInstance().format(Date(log.timestampMillis))}",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                if (log.photoBlobName != null) {
-                                    Text(
-                                        "Encrypted snapshot: ${log.photoBlobName.take(18)}…",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.secondary
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (log.photoBlobName != null && imageLoader != null) {
+                                    AsyncImage(
+                                        model = EncryptedBlobRef(log.photoBlobName, "image/jpeg"),
+                                        imageLoader = imageLoader,
+                                        contentDescription = "Intruder selfie snapshot",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                            .clickable { viewingSelfieBlob = log.photoBlobName }
                                     )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(log.targetSurface, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "${log.failedAttempts} failed attempts • ${DateFormat.getDateTimeInstance().format(Date(log.timestampMillis))}",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    if (log.photoBlobName != null) {
+                                        Text(
+                                            if (imageLoader != null) "Tap thumbnail to inspect" else "Encrypted snapshot saved",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -367,6 +409,35 @@ fun SettingsScreen(
         )
     }
 
+    viewingSelfieBlob?.let { blobName ->
+        if (imageLoader != null) {
+            Dialog(
+                onDismissRequest = { viewingSelfieBlob = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        AsyncImage(
+                            model = EncryptedBlobRef(blobName, "image/jpeg"),
+                            imageLoader = imageLoader,
+                            contentDescription = "Encrypted intruder snapshot",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        IconButton(
+                            onClick = { viewingSelfieBlob = null },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(16.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close snapshot", tint = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pendingBackupUri?.let { uri ->
         BackupPassphraseDialog(
             title = "Export Encrypted .pvault Backup",
@@ -382,11 +453,33 @@ fun SettingsScreen(
     pendingRestoreUri?.let { uri ->
         BackupPassphraseDialog(
             title = "Restore .pvault Backup",
-            confirmLabel = "Restore",
+            confirmLabel = "Continue",
             onDismiss = { pendingRestoreUri = null },
             onConfirm = { pass ->
                 pendingRestoreUri = null
-                onImportBackup(uri, pass)
+                pendingRestoreConfirm = uri to pass
+            }
+        )
+    }
+
+    pendingRestoreConfirm?.let { (uri, pass) ->
+        AlertDialog(
+            onDismissRequest = { pendingRestoreConfirm = null },
+            title = { Text("Confirm Encrypted Restore") },
+            text = {
+                Text(
+                    "VaultShield will verify the .pvault header, enforce the 5 MB manifest cap, decrypt into a temporary staging directory, re-encrypt blobs into your vault, and merge folders, items, and notes.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    pendingRestoreConfirm = null
+                    onImportBackup(uri, pass)
+                }) { Text("Restore Now") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestoreConfirm = null }) { Text("Cancel") }
             }
         )
     }

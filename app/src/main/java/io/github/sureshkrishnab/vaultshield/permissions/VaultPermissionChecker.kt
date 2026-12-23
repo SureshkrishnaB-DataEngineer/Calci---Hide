@@ -58,20 +58,11 @@ object VaultPermissionChecker {
 
     fun hasUsageStatsPermission(context: Context): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
-        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            appOps.unsafeCheckOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                context.packageName
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            appOps.checkOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                context.packageName
-            )
-        }
+        val mode = appOps.unsafeCheckOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            context.packageName
+        )
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
@@ -110,10 +101,12 @@ object VaultPermissionChecker {
         putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
     }
 
-    fun ignoreBatteryOptimizationIntent(context: Context): Intent = Intent(
-        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-        Uri.parse("package:${context.packageName}")
-    )
+    /**
+     * Play-Store-safe battery optimization settings screen (avoids restricted
+     * REQUEST_IGNORE_BATTERY_OPTIMIZATIONS permission warning).
+     */
+    fun ignoreBatteryOptimizationIntent(@Suppress("UNUSED_PARAMETER") context: Context): Intent =
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
 
     fun oemBatteryHint(): OemBatteryHint {
         val mfr = Build.MANUFACTURER.orEmpty().lowercase()

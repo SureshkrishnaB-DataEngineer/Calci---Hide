@@ -156,7 +156,7 @@ fun AppLockOverlayScreen(
                         if (enteredPin.isNotEmpty()) enteredPin = enteredPin.dropLast(1)
                     },
                     onSubmit = {
-                        if (enteredPin.length >= 4) {
+                        if (enteredPin.length >= io.github.sureshkrishnab.vaultshield.security.PinHasher.MIN_PIN_LENGTH) {
                             onSubmitSecret(enteredPin, false)
                             enteredPin = ""
                         }

@@ -1,28 +1,46 @@
 package io.github.sureshkrishnab.vaultshield
 
 import android.app.Application
+import android.os.Handler
+import android.os.Looper
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import coil3.ImageLoader
 import io.github.sureshkrishnab.vaultshield.data.local.EncryptedPrefsStore
 import io.github.sureshkrishnab.vaultshield.data.local.VaultDatabase
 import io.github.sureshkrishnab.vaultshield.security.IntruderCameraCapture
 import io.github.sureshkrishnab.vaultshield.security.KeyHierarchyManager
 import io.github.sureshkrishnab.vaultshield.security.SessionLockManager
+import io.github.sureshkrishnab.vaultshield.security.UnlockedVaultKeys
 import io.github.sureshkrishnab.vaultshield.security.VaultMode
 import io.github.sureshkrishnab.vaultshield.security.VaultStreamCipher
 import io.github.sureshkrishnab.vaultshield.vault.MediaExportManager
 import io.github.sureshkrishnab.vaultshield.vault.MediaImportManager
 import io.github.sureshkrishnab.vaultshield.vault.TrashPurgeWorker
 import io.github.sureshkrishnab.vaultshield.vault.createZeroLeakImageLoader
+import kotlinx.coroutines.flow.first
 import java.io.File
+
+/**
+ * Isolated per-vault runtime context (S1/S3):
+ * Real and Decoy each have their OWN blob directory, SQLCipher database, media key,
+ * VaultStreamCipher, MediaImportManager, MediaExportManager, and RAM-only Coil ImageLoader.
+ */
+class ActiveVaultSession(
+    val mode: VaultMode,
+    val database: VaultDatabase,
+    val blobsDir: File,
+    val streamCipher: VaultStreamCipher,
+    val mediaImportManager: MediaImportManager,
+    val mediaExportManager: MediaExportManager,
+    val imageLoader: ImageLoader
+)
 
 class VaultShieldApplication : Application() {
 
     val keyHierarchyManager: KeyHierarchyManager by lazy {
         KeyHierarchyManager(this)
-    }
-
-    val streamCipher: VaultStreamCipher by lazy {
-        VaultStreamCipher(keyHierarchyManager.getStreamingAead())
     }
 
     val prefsStore: EncryptedPrefsStore by lazy {
@@ -31,64 +49,144 @@ class VaultShieldApplication : Application() {
 
     val sessionLockManager: SessionLockManager = SessionLockManager()
 
-    val blobsDir: File by lazy {
-        File(filesDir, "vault_blobs").apply { mkdirs() }
+    /** Isolated directories (S3): Real and Decoy never share blob folders. */
+    val realBlobsDir: File by lazy {
+        File(filesDir, "vault_blobs_real").apply { mkdirs() }
     }
 
-    val mediaImportManager: MediaImportManager by lazy {
-        MediaImportManager(this, streamCipher, blobsDir)
+    val decoyBlobsDir: File by lazy {
+        File(filesDir, "vault_blobs_decoy").apply { mkdirs() }
     }
 
-    val mediaExportManager: MediaExportManager by lazy {
-        MediaExportManager(this, streamCipher, blobsDir)
-    }
-
-    val zeroLeakImageLoader: ImageLoader by lazy {
-        createZeroLeakImageLoader(this, blobsDir, streamCipher)
+    /** Locked-state intruder selfies go strictly into Real vault's encrypted folder. */
+    val intruderBlobsDir: File by lazy {
+        File(filesDir, "vault_intruder_blobs").apply { mkdirs() }
     }
 
     val intruderCameraCapture: IntruderCameraCapture by lazy {
-        IntruderCameraCapture(this, streamCipher, blobsDir)
+        IntruderCameraCapture(this, intruderBlobsDir)
     }
 
     @Volatile
-    private var openDatabase: VaultDatabase? = null
+    private var activeSession: ActiveVaultSession? = null
+
+    private val backgroundHandler = Handler(Looper.getMainLooper())
+    private val backgroundAutoLockRunnable = Runnable {
+        lockVault()
+    }
 
     @Volatile
-    private var openDatabaseMode: VaultMode = VaultMode.LOCKED
+    var externalPickerGraceActive: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
         runCatching { TrashPurgeWorker.schedule(this) }
+        runCatching {
+            ProcessLifecycleOwner.get().lifecycle.addObserver(
+                object : DefaultLifecycleObserver {
+                    override fun onStop(owner: LifecycleOwner) {
+                        // S9: Always auto-lock after 60 s in the background even if a picker was opened.
+                        backgroundHandler.removeCallbacks(backgroundAutoLockRunnable)
+                        val delayMs = if (externalPickerGraceActive) EXTERNAL_PICKER_TIMEOUT_MS else 0L
+                        if (delayMs == 0L) {
+                            lockVault()
+                        } else {
+                            backgroundHandler.postDelayed(backgroundAutoLockRunnable, delayMs)
+                        }
+                    }
+
+                    override fun onStart(owner: LifecycleOwner) {
+                        backgroundHandler.removeCallbacks(backgroundAutoLockRunnable)
+                        externalPickerGraceActive = false
+                    }
+                }
+            )
+        }
     }
 
     @Synchronized
-    fun openVault(mode: VaultMode, dbPassphrase: ByteArray): VaultDatabase {
+    fun openVault(mode: VaultMode, keys: UnlockedVaultKeys): ActiveVaultSession {
         require(mode != VaultMode.LOCKED) { "Cannot open vault in LOCKED mode" }
-        closeActiveDatabase()
+        closeActiveSession()
         val dbName = VaultDatabase.dbNameFor(mode)
-        val db = VaultDatabase.openEncrypted(this, dbName, dbPassphrase)
-        openDatabase = db
-        openDatabaseMode = mode
-        sessionLockManager.unlock(mode, dbPassphrase)
-        return db
+        val db = VaultDatabase.openEncrypted(this, dbName, keys.dbPassphrase)
+        val targetBlobsDir = if (mode == VaultMode.REAL) realBlobsDir else decoyBlobsDir
+        targetBlobsDir.mkdirs()
+        val cipher = VaultStreamCipher.fromRawKey(keys.mediaMasterKey)
+        val session = ActiveVaultSession(
+            mode = mode,
+            database = db,
+            blobsDir = targetBlobsDir,
+            streamCipher = cipher,
+            mediaImportManager = MediaImportManager(this, cipher, targetBlobsDir),
+            mediaExportManager = MediaExportManager(this, cipher, targetBlobsDir),
+            imageLoader = createZeroLeakImageLoader(this, targetBlobsDir, cipher)
+        )
+        activeSession = session
+        sessionLockManager.unlock(mode, keys)
+        return session
+    }
+
+    @Synchronized
+    fun activeSessionOrNull(): ActiveVaultSession? {
+        return if (sessionLockManager.isUnlocked) activeSession else null
     }
 
     @Synchronized
     fun activeDatabaseOrNull(): VaultDatabase? {
-        return if (sessionLockManager.isUnlocked) openDatabase else null
+        return activeSessionOrNull()?.database
     }
 
     @Synchronized
     fun lockVault() {
-        closeActiveDatabase()
+        backgroundHandler.removeCallbacks(backgroundAutoLockRunnable)
+        externalPickerGraceActive = false
+        closeActiveSession()
         sessionLockManager.lock()
     }
 
+    /**
+     * S4: Removes unreferenced orphan `.enc` files inside the active vault's blob directory
+     * older than [graceMillis] (never touches active pending imports or referenced items/logs).
+     */
+    suspend fun cleanupOrphanBlobs(session: ActiveVaultSession, graceMillis: Long = ORPHAN_GRACE_MS) {
+        runCatching {
+            val referenced = buildSet {
+                addAll(session.database.vaultItemDao().getAllBlobFileNames())
+                addAll(session.database.vaultItemDao().getAllThumbFileNames())
+                if (session.mode == VaultMode.REAL) {
+                    addAll(session.database.intruderLogDao().getAllPhotoBlobNames())
+                    val prefs = prefsStore.prefsFlow.first()
+                    prefs.pendingImports.forEach { imp ->
+                        add(imp.blobFileName)
+                        imp.thumbFileName?.let { add(it) }
+                    }
+                    prefs.pendingIntruderLogs.forEach { log ->
+                        log.photoBlobName?.let { add(it) }
+                    }
+                }
+            }
+            val cutoff = System.currentTimeMillis() - graceMillis
+            session.blobsDir.listFiles().orEmpty().forEach { file ->
+                if (file.isFile &&
+                    file.name.endsWith(".enc") &&
+                    file.name !in referenced &&
+                    file.lastModified() < cutoff
+                ) {
+                    file.delete()
+                }
+            }
+        }
+    }
+
     @Synchronized
-    private fun closeActiveDatabase() {
-        runCatching { openDatabase?.close() }
-        openDatabase = null
-        openDatabaseMode = VaultMode.LOCKED
+    private fun closeActiveSession() {
+        runCatching { activeSession?.database?.close() }
+        activeSession = null
+    }
+
+    companion object {
+        const val EXTERNAL_PICKER_TIMEOUT_MS = 60_000L
+        const val ORPHAN_GRACE_MS = 10 * 60_000L
     }
 }

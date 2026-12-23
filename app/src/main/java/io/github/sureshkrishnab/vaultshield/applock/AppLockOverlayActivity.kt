@@ -1,6 +1,7 @@
 package io.github.sureshkrishnab.vaultshield.applock
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
@@ -19,16 +20,24 @@ import androidx.core.content.ContextCompat
 import io.github.sureshkrishnab.vaultshield.VaultShieldApplication
 import io.github.sureshkrishnab.vaultshield.data.local.IntruderLogEntity
 import io.github.sureshkrishnab.vaultshield.data.local.LockType
+import io.github.sureshkrishnab.vaultshield.data.local.PendingIntruderLog
+import io.github.sureshkrishnab.vaultshield.data.local.ThemeMode
+import io.github.sureshkrishnab.vaultshield.security.BiometricCryptoHelper
+import io.github.sureshkrishnab.vaultshield.security.LockoutClock
 import io.github.sureshkrishnab.vaultshield.security.PinHasher
+import io.github.sureshkrishnab.vaultshield.security.VaultKeyEnvelope
+import io.github.sureshkrishnab.vaultshield.security.VaultMode
 import io.github.sureshkrishnab.vaultshield.ui.lock.AppLockOverlayScreen
 import io.github.sureshkrishnab.vaultshield.ui.theme.VaultShieldTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Base64
 
 /**
  * FLAG_SECURE lock shield launched over locked apps.
- * Pressing Back routes directly to the Home screen so the locked app cannot be bypassed.
+ * Uses S1 two-factor PIN unwrap (no stored vault PIN hash), S6 monotonic reboot-aware lockout,
+ * and S7 BiometricPrompt CryptoObject invalidated on new fingerprint enrollment.
  */
 class AppLockOverlayActivity : AppCompatActivity() {
 
@@ -54,7 +63,7 @@ class AppLockOverlayActivity : AppCompatActivity() {
         setContent {
             val prefs by app.prefsStore.prefsFlow.collectAsState(initial = null)
             val currentPrefs = prefs
-            VaultShieldTheme(themeMode = currentPrefs?.themeMode ?: io.github.sureshkrishnab.vaultshield.data.local.ThemeMode.SYSTEM) {
+            VaultShieldTheme(themeMode = currentPrefs?.themeMode ?: ThemeMode.SYSTEM) {
                 var errorMessage by remember { mutableStateOf<String?>(null) }
                 var usePinMode by remember { mutableStateOf(true) }
                 val scope = rememberCoroutineScope()
@@ -70,6 +79,16 @@ class AppLockOverlayActivity : AppCompatActivity() {
                         BiometricManager.BIOMETRIC_SUCCESS
                 }
 
+                val lockoutRemainingMs = currentPrefs?.let {
+                    LockoutClock.remainingMillis(
+                        lockoutDurationMs = it.lockoutDurationMs,
+                        lockoutStartedElapsedMs = it.lockoutStartedElapsedMs,
+                        lockoutBootCount = it.lockoutBootCount,
+                        nowElapsedMs = LockoutClock.currentElapsedMs(),
+                        nowBootCount = LockoutClock.currentBootCount(this@AppLockOverlayActivity)
+                    )
+                } ?: 0L
+
                 AppLockOverlayScreen(
                     appName = targetLabel,
                     packageName = targetPackage,
@@ -77,20 +96,47 @@ class AppLockOverlayActivity : AppCompatActivity() {
                     showPatternOption = !currentPrefs?.patternHash.isNullOrBlank(),
                     usePinMode = usePinMode,
                     canUseBiometric = canBiometric,
-                    lockoutUntilMillis = currentPrefs?.lockoutUntilMillis ?: 0L,
+                    lockoutUntilMillis = if (lockoutRemainingMs > 0L) {
+                        System.currentTimeMillis() + lockoutRemainingMs
+                    } else 0L,
                     onToggleMode = { usePinMode = !usePinMode },
                     onBiometricClick = {
-                        promptBiometric(
-                            title = "Unlock $targetLabel",
-                            onSuccess = { onUnlockSuccess() }
-                        )
+                        when (val crypto = BiometricCryptoHelper.createCryptoObject()) {
+                            is BiometricCryptoHelper.CryptoObjectResult.Ready -> {
+                                promptBiometric(
+                                    title = "Unlock $targetLabel",
+                                    cryptoObject = crypto.cryptoObject,
+                                    onSuccess = { onUnlockSuccess() }
+                                )
+                            }
+                            BiometricCryptoHelper.CryptoObjectResult.KeyInvalidated -> {
+                                scope.launch {
+                                    app.prefsStore.update {
+                                        it.copy(
+                                            biometricEnabled = false,
+                                            biometricInvalidatedNotice = true
+                                        )
+                                    }
+                                }
+                                errorMessage = "New biometric enrolled. Enter PIN to re-enable."
+                            }
+                            BiometricCryptoHelper.CryptoObjectResult.Unavailable -> {
+                                errorMessage = "Biometric unavailable. Use PIN."
+                            }
+                        }
                     },
                     onCancelToHome = { goHomeAndFinish() },
                     onSubmitSecret = { secret, isPattern ->
                         val p = currentPrefs ?: return@AppLockOverlayScreen
-                        val now = System.currentTimeMillis()
-                        if (p.lockoutUntilMillis > now) {
-                            val sec = ((p.lockoutUntilMillis - now) / 1000L).coerceAtLeast(1L)
+                        val rem = LockoutClock.remainingMillis(
+                            lockoutDurationMs = p.lockoutDurationMs,
+                            lockoutStartedElapsedMs = p.lockoutStartedElapsedMs,
+                            lockoutBootCount = p.lockoutBootCount,
+                            nowElapsedMs = LockoutClock.currentElapsedMs(),
+                            nowBootCount = LockoutClock.currentBootCount(this@AppLockOverlayActivity)
+                        )
+                        if (rem > 0L) {
+                            val sec = (rem / 1000L).coerceAtLeast(1L)
                             errorMessage = "Locked out. Try again in ${sec}s."
                             return@AppLockOverlayScreen
                         }
@@ -102,21 +148,53 @@ class AppLockOverlayActivity : AppCompatActivity() {
                                         PinHasher.PinHashRecord(p.patternHash, p.patternSalt, p.patternIterations)
                                     )
                                 } else {
-                                    PinHasher.verifySecret(
+                                    val saltBytes = runCatching {
+                                        Base64.getDecoder().decode(p.vaultPinSaltBase64)
+                                    }.getOrNull() ?: return@withContext false
+                                    val derived = PinHasher.deriveKeyFromString(
                                         secret,
-                                        PinHasher.PinHashRecord(p.primaryPinHash, p.primaryPinSalt, p.primaryPinIterations)
+                                        saltBytes,
+                                        p.vaultPinIterations.coerceAtLeast(1)
                                     )
+                                    try {
+                                        val unwrapped = VaultKeyEnvelope.unwrapBundle(
+                                            envelopeBase64 = p.realVaultEnvelopeBase64,
+                                            pinDerivedKey = derived,
+                                            aadLabel = "vault_real_bundle_v2",
+                                            keystoreAead = app.keyHierarchyManager.getVaultWrapAead()
+                                        )
+                                        val ok = unwrapped != null
+                                        unwrapped?.zeroize()
+                                        ok
+                                    } finally {
+                                        derived.fill(0)
+                                    }
                                 }
                             }
                             if (matched) {
-                                app.prefsStore.update { it.copy(failedAttempts = 0, lockoutUntilMillis = 0L) }
+                                app.prefsStore.update {
+                                    it.copy(
+                                        failedAttempts = 0,
+                                        lockoutDurationMs = 0L,
+                                        lockoutStartedElapsedMs = 0L,
+                                        lockoutBootCount = 0
+                                    )
+                                }
                                 onUnlockSuccess()
                             } else {
                                 val nextFails = p.failedAttempts + 1
                                 val lockoutMs = PinHasher.calculateLockoutDurationMillis(nextFails)
-                                val lockoutUntil = if (lockoutMs > 0L) System.currentTimeMillis() + lockoutMs else 0L
+                                val lockoutState = LockoutClock.createLockout(
+                                    durationMs = lockoutMs,
+                                    bootCount = LockoutClock.currentBootCount(this@AppLockOverlayActivity)
+                                )
                                 app.prefsStore.update {
-                                    it.copy(failedAttempts = nextFails, lockoutUntilMillis = lockoutUntil)
+                                    it.copy(
+                                        failedAttempts = nextFails,
+                                        lockoutDurationMs = lockoutState.lockoutRemainingDurationMs,
+                                        lockoutStartedElapsedMs = lockoutState.lockoutStartedElapsedMs,
+                                        lockoutBootCount = lockoutState.lockoutBootCount
+                                    )
                                 }
                                 errorMessage = if (lockoutMs > 0L) {
                                     "Too many attempts. Wait ${lockoutMs / 1000L}s."
@@ -124,12 +202,17 @@ class AppLockOverlayActivity : AppCompatActivity() {
                                     "Incorrect ${if (isPattern) "pattern" else "PIN"} ($nextFails)"
                                 }
                                 if (p.intruderSelfieEnabled && PinHasher.shouldCaptureIntruderSelfie(nextFails)) {
-                                    app.intruderCameraCapture.captureEncryptedSelfie(this@AppLockOverlayActivity) { blob ->
+                                    val session = app.activeSessionOrNull()?.takeIf { it.mode == VaultMode.REAL }
+                                    app.intruderCameraCapture.captureEncryptedSelfie(
+                                        lifecycleOwner = this@AppLockOverlayActivity,
+                                        targetBlobsDir = session?.blobsDir ?: app.realBlobsDir,
+                                        streamCipher = session?.streamCipher,
+                                        hybridPublicKeysetJson = p.hybridPublicKeysetJson
+                                    ) { blob, sealedDek ->
                                         scope.launch(Dispatchers.IO) {
                                             val nowTs = System.currentTimeMillis()
-                                            val active = app.activeDatabaseOrNull()
-                                            if (active != null && app.sessionLockManager.vaultMode.value == io.github.sureshkrishnab.vaultshield.security.VaultMode.REAL) {
-                                                active.intruderLogDao().insert(
+                                            if (session != null && sealedDek == null) {
+                                                session.database.intruderLogDao().insert(
                                                     IntruderLogEntity(
                                                         timestampMillis = nowTs,
                                                         targetSurface = "AppLock:$targetLabel",
@@ -141,11 +224,12 @@ class AppLockOverlayActivity : AppCompatActivity() {
                                                 app.prefsStore.update { curr ->
                                                     curr.copy(
                                                         pendingIntruderLogs = curr.pendingIntruderLogs +
-                                                            io.github.sureshkrishnab.vaultshield.data.local.PendingIntruderLog(
+                                                            PendingIntruderLog(
                                                                 timestampMillis = nowTs,
                                                                 targetSurface = "AppLock:$targetLabel",
                                                                 failedAttempts = nextFails,
-                                                                photoBlobName = blob
+                                                                photoBlobName = blob,
+                                                                sealedDekBase64 = sealedDek
                                                             )
                                                     )
                                                 }
@@ -161,7 +245,11 @@ class AppLockOverlayActivity : AppCompatActivity() {
         }
     }
 
-    private fun promptBiometric(title: String, onSuccess: () -> Unit) {
+    private fun promptBiometric(
+        title: String,
+        cryptoObject: BiometricPrompt.CryptoObject,
+        onSuccess: () -> Unit
+    ) {
         val executor = ContextCompat.getMainExecutor(this)
         val prompt = BiometricPrompt(
             this,
@@ -178,7 +266,7 @@ class AppLockOverlayActivity : AppCompatActivity() {
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .setNegativeButtonText("Use PIN")
             .build()
-        prompt.authenticate(info)
+        prompt.authenticate(info, cryptoObject)
     }
 
     private fun onUnlockSuccess() {
@@ -200,7 +288,7 @@ class AppLockOverlayActivity : AppCompatActivity() {
     }
 
     private fun disableExitTransition() {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
         } else {
             @Suppress("DEPRECATION")

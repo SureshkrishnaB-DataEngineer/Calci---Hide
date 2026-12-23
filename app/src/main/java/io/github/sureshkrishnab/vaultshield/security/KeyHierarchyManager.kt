@@ -2,84 +2,62 @@ package io.github.sureshkrishnab.vaultshield.security
 
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.google.crypto.tink.Aead
 import com.google.crypto.tink.KeyTemplates
 import com.google.crypto.tink.RegistryConfiguration
-import com.google.crypto.tink.StreamingAead
 import com.google.crypto.tink.aead.AeadConfig
 import com.google.crypto.tink.integration.android.AndroidKeysetManager
-import com.google.crypto.tink.streamingaead.StreamingAeadConfig
 import java.security.KeyStore
-import java.security.SecureRandom
 
 /**
- * Manages the hardware-backed Android Keystore Master KEK (TEE/StrongBox when available)
- * wrapping Google Tink Aead (for DataStore/passphrases) and StreamingAead
- * (AES256_GCM_HKDF_4KB for vault media blobs).
+ * Manages the hardware-backed Android Keystore Master KEK (StrongBox preferred, TEE fallback)
+ * wrapping TWO separate Tink Aead keysets:
+ *  - `prefsAead`: background-service settings & lockout metadata (`vault_prefs.pb`).
+ *  - `vaultWrapAead`: outer hardware-bound layer around PIN-derived vault key envelopes
+ *    (so neither Keystore alone nor PIN alone can unwrap a vault — S1).
+ *
+ * Per-vault media encryption uses independent 32-byte keys stored inside each vault's
+ * PIN-bound envelope (S3 isolation).
  */
 class KeyHierarchyManager(context: Context) {
 
     private val appContext = context.applicationContext
 
     @Volatile
-    private var aeadInstance: Aead? = null
+    private var prefsAeadInstance: Aead? = null
 
     @Volatile
-    private var streamingAeadInstance: StreamingAead? = null
+    private var vaultWrapAeadInstance: Aead? = null
 
     init {
         AeadConfig.register()
-        StreamingAeadConfig.register()
         ensureMasterKeyExists()
     }
 
+    /** Keyset strictly for background-readable settings & encrypted queue metadata. */
     fun getAead(): Aead {
-        return aeadInstance ?: synchronized(this) {
-            aeadInstance ?: createAead().also { aeadInstance = it }
+        return prefsAeadInstance ?: synchronized(this) {
+            prefsAeadInstance ?: createAead(PREFS_AEAD_KEYSET_NAME).also { prefsAeadInstance = it }
         }
     }
 
-    fun getStreamingAead(): StreamingAead {
-        return streamingAeadInstance ?: synchronized(this) {
-            streamingAeadInstance ?: createStreamingAead().also { streamingAeadInstance = it }
+    /** Separate outer Keystore-bound keyset wrapping PIN-derived vault key envelopes (S1). */
+    fun getVaultWrapAead(): Aead {
+        return vaultWrapAeadInstance ?: synchronized(this) {
+            vaultWrapAeadInstance ?: createAead(VAULT_WRAP_KEYSET_NAME).also { vaultWrapAeadInstance = it }
         }
     }
 
-    fun generateDatabasePassphrase(): ByteArray {
-        val key = ByteArray(DB_PASSPHRASE_BYTES)
-        SecureRandom().nextBytes(key)
-        return key
-    }
-
-    fun wrapPassphrase(rawPassphrase: ByteArray, associatedData: ByteArray): ByteArray {
-        return getAead().encrypt(rawPassphrase, associatedData)
-    }
-
-    fun unwrapPassphrase(wrapped: ByteArray, associatedData: ByteArray): ByteArray {
-        return getAead().decrypt(wrapped, associatedData)
-    }
-
-    private fun createAead(): Aead {
+    private fun createAead(keysetName: String): Aead {
         val keysetHandle = AndroidKeysetManager.Builder()
-            .withSharedPref(appContext, AEAD_KEYSET_NAME, KEYSET_PREFS_NAME)
+            .withSharedPref(appContext, keysetName, KEYSET_PREFS_NAME)
             .withKeyTemplate(KeyTemplates.get("AES256_GCM"))
             .withMasterKeyUri(MASTER_KEY_URI)
             .build()
             .keysetHandle
         return keysetHandle.getPrimitive(RegistryConfiguration.get(), Aead::class.java)
-    }
-
-    private fun createStreamingAead(): StreamingAead {
-        val keysetHandle = AndroidKeysetManager.Builder()
-            .withSharedPref(appContext, STREAMING_KEYSET_NAME, KEYSET_PREFS_NAME)
-            .withKeyTemplate(KeyTemplates.get("AES256_GCM_HKDF_4KB"))
-            .withMasterKeyUri(MASTER_KEY_URI)
-            .build()
-            .keysetHandle
-        return keysetHandle.getPrimitive(RegistryConfiguration.get(), StreamingAead::class.java)
     }
 
     private fun ensureMasterKeyExists() {
@@ -130,8 +108,7 @@ class KeyHierarchyManager(context: Context) {
         private const val MASTER_KEY_ALIAS = "vaultshield_master_kek"
         private const val MASTER_KEY_URI = "android-keystore://$MASTER_KEY_ALIAS"
         private const val KEYSET_PREFS_NAME = "vaultshield_tink_keysets"
-        private const val AEAD_KEYSET_NAME = "vaultshield_aead_keyset"
-        private const val STREAMING_KEYSET_NAME = "vaultshield_streaming_keyset"
-        private const val DB_PASSPHRASE_BYTES = 32
+        private const val PREFS_AEAD_KEYSET_NAME = "vaultshield_aead_keyset"
+        private const val VAULT_WRAP_KEYSET_NAME = "vaultshield_vault_wrap_keyset"
     }
 }

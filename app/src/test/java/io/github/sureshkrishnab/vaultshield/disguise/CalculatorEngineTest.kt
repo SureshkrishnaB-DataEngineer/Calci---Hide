@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.PI
 
 class CalculatorEngineTest {
 
@@ -20,9 +21,15 @@ class CalculatorEngineTest {
     }
 
     @Test
-    fun scientificFunctions_degreesAndLogs() {
-        val sin90 = CalculatorEngine.evaluate("sin(90)") as CalculatorEngine.EvalResult.Value
-        assertEquals(1.0, sin90.numericValue, 1e-6)
+    fun scientificFunctions_degreesRadiansAndLogs() {
+        val sin90Deg = CalculatorEngine.evaluate("sin(90)", useRadians = false) as CalculatorEngine.EvalResult.Value
+        assertEquals(1.0, sin90Deg.numericValue, 1e-6)
+
+        val sinPiHalfRad = CalculatorEngine.evaluate("sin(${PI / 2.0})", useRadians = true) as CalculatorEngine.EvalResult.Value
+        assertEquals(1.0, sinPiHalfRad.numericValue, 1e-6)
+
+        val cos0Rad = CalculatorEngine.evaluate("cos(0)", useRadians = true) as CalculatorEngine.EvalResult.Value
+        assertEquals(1.0, cos0Rad.numericValue, 1e-6)
 
         val sqrt144 = CalculatorEngine.evaluate("√(144)") as CalculatorEngine.EvalResult.Value
         assertEquals("12", sqrt144.formatted)
@@ -47,10 +54,13 @@ class CalculatorEngineTest {
     }
 
     @Test
-    fun extractCandidatePin_onlyPureDigitStrings() {
-        assertEquals("2580", CalculatorEngine.extractCandidatePin("2580"))
+    fun extractCandidatePin_only6To12PureDigitStrings() {
         assertNull(CalculatorEngine.extractCandidatePin("123"))
-        assertNull(CalculatorEngine.extractCandidatePin("25+80"))
-        assertNull(CalculatorEngine.extractCandidatePin("12.34"))
+        assertNull(CalculatorEngine.extractCandidatePin("2580"))
+        assertEquals("258091", CalculatorEngine.extractCandidatePin("258091"))
+        assertEquals("123456789012", CalculatorEngine.extractCandidatePin("123456789012"))
+        assertNull(CalculatorEngine.extractCandidatePin("1234567890123"))
+        assertNull(CalculatorEngine.extractCandidatePin("25+809"))
+        assertNull(CalculatorEngine.extractCandidatePin("12.345"))
     }
 }

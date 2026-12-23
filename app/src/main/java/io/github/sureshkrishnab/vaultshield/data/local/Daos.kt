@@ -46,10 +46,16 @@ interface VaultItemDao {
     @Query("SELECT * FROM vault_items")
     suspend fun getAll(): List<VaultItemEntity>
 
+    @Query("SELECT blobFileName FROM vault_items")
+    suspend fun getAllBlobFileNames(): List<String>
+
+    @Query("SELECT thumbFileName FROM vault_items WHERE thumbFileName IS NOT NULL")
+    suspend fun getAllThumbFileNames(): List<String>
+
     @Query("SELECT * FROM vault_items WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): VaultItemEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(item: VaultItemEntity): Long
 
     @Query("UPDATE vault_items SET trashedAtMillis = :trashedAtMillis WHERE id = :id")
@@ -57,6 +63,12 @@ interface VaultItemDao {
 
     @Query("UPDATE vault_items SET folderId = :folderId WHERE id = :id")
     suspend fun moveToFolder(id: Long, folderId: Long?)
+
+    @Query("UPDATE vault_items SET folderId = :folderId WHERE id IN (:ids)")
+    suspend fun moveItemsToFolder(ids: List<Long>, folderId: Long?)
+
+    @Query("UPDATE vault_items SET trashedAtMillis = :trashedAtMillis WHERE id IN (:ids)")
+    suspend fun trashItems(ids: List<Long>, trashedAtMillis: Long)
 
     @Query("DELETE FROM vault_items WHERE id = :id")
     suspend fun deleteById(id: Long)
@@ -108,6 +120,9 @@ interface IntruderLogDao {
 
     @Query("SELECT * FROM intruder_logs ORDER BY timestampMillis DESC")
     suspend fun getAll(): List<IntruderLogEntity>
+
+    @Query("SELECT photoBlobName FROM intruder_logs WHERE photoBlobName IS NOT NULL")
+    suspend fun getAllPhotoBlobNames(): List<String>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(log: IntruderLogEntity): Long

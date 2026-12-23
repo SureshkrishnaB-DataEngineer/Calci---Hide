@@ -1,5 +1,6 @@
 package io.github.sureshkrishnab.vaultshield.ui.vault
 
+import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -8,8 +9,11 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,18 +33,21 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.UploadFile
@@ -92,6 +99,7 @@ import io.github.sureshkrishnab.vaultshield.security.VaultMode
 import io.github.sureshkrishnab.vaultshield.security.VaultStreamCipher
 import io.github.sureshkrishnab.vaultshield.vault.EncryptedBlobRef
 import io.github.sureshkrishnab.vaultshield.vault.EncryptedMediaDataSource
+import io.github.sureshkrishnab.vaultshield.vault.EncryptedPdfViewerDialog
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.DateFormat
@@ -115,8 +123,12 @@ fun VaultScreen(
     imageLoader: ImageLoader,
     blobsDir: File,
     streamCipher: VaultStreamCipher,
+    showLeftoverOriginalsWarning: Boolean = false,
+    onDismissLeftoverOriginalsWarning: () -> Unit = {},
     onImportUris: (uris: List<Uri>, folderId: Long?, onDeleteIntent: ((android.app.PendingIntent) -> Unit)?) -> Unit,
     onMoveToTrash: (VaultItemEntity) -> Unit,
+    onTrashItems: (ids: List<Long>) -> Unit = {},
+    onMoveItemsToFolder: (ids: List<Long>, folderId: Long?) -> Unit = { _, _ -> },
     onRestoreFromTrash: (VaultItemEntity) -> Unit,
     onDeletePermanently: (VaultItemEntity) -> Unit,
     onUnhideItem: (VaultItemEntity) -> Unit,
@@ -131,9 +143,12 @@ fun VaultScreen(
     var selectedSection by remember { mutableStateOf(VaultSection.MEDIA) }
     var selectedFolderId by remember { mutableStateOf<Long?>(null) }
     var viewingItem by remember { mutableStateOf<VaultItemEntity?>(null) }
+    var viewingPdfItem by remember { mutableStateOf<VaultItemEntity?>(null) }
     var editingNote by remember { mutableStateOf<SecretNoteEntity?>(null) }
     var showNoteEditor by remember { mutableStateOf(false) }
     var showFolderDialog by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showMoveFolderDialog by remember { mutableStateOf(false) }
 
     val deleteRequestLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -167,47 +182,54 @@ fun VaultScreen(
         }
     }
 
-    val filteredDocs = remember(activeItems) {
+    val filteredDocs = remember(activeItems, selectedFolderId) {
         activeItems.filter {
-            it.mediaType == VaultMediaType.DOCUMENT || it.mediaType == VaultMediaType.AUDIO
+            (it.mediaType == VaultMediaType.DOCUMENT || it.mediaType == VaultMediaType.AUDIO) &&
+                (selectedFolderId == null || it.folderId == selectedFolderId)
         }
+    }
+
+    fun toggleSelection(id: Long) {
+        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
     }
 
     Scaffold(
         floatingActionButton = {
-            when (selectedSection) {
-                VaultSection.MEDIA -> ExtendedFloatingActionButton(
-                    onClick = {
-                        onBeforeExternalLaunch()
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                        )
-                    },
-                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = { Text("Hide Media") }
-                )
-                VaultSection.DOCS -> ExtendedFloatingActionButton(
-                    onClick = {
-                        onBeforeExternalLaunch()
-                        documentPickerLauncher.launch(arrayOf("*/*"))
-                    },
-                    icon = { Icon(Icons.Default.UploadFile, contentDescription = null) },
-                    text = { Text("Hide File") }
-                )
-                VaultSection.NOTES -> ExtendedFloatingActionButton(
-                    onClick = {
-                        editingNote = null
-                        showNoteEditor = true
-                    },
-                    icon = { Icon(Icons.Default.EditNote, contentDescription = null) },
-                    text = { Text("New Note") }
-                )
-                VaultSection.FOLDERS -> ExtendedFloatingActionButton(
-                    onClick = { showFolderDialog = true },
-                    icon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
-                    text = { Text("New Folder") }
-                )
-                VaultSection.TRASH -> Unit
+            if (selectedIds.isEmpty()) {
+                when (selectedSection) {
+                    VaultSection.MEDIA -> ExtendedFloatingActionButton(
+                        onClick = {
+                            onBeforeExternalLaunch()
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        },
+                        icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                        text = { Text("Hide Media") }
+                    )
+                    VaultSection.DOCS -> ExtendedFloatingActionButton(
+                        onClick = {
+                            onBeforeExternalLaunch()
+                            documentPickerLauncher.launch(arrayOf("*/*"))
+                        },
+                        icon = { Icon(Icons.Default.UploadFile, contentDescription = null) },
+                        text = { Text("Hide File") }
+                    )
+                    VaultSection.NOTES -> ExtendedFloatingActionButton(
+                        onClick = {
+                            editingNote = null
+                            showNoteEditor = true
+                        },
+                        icon = { Icon(Icons.Default.EditNote, contentDescription = null) },
+                        text = { Text("New Note") }
+                    )
+                    VaultSection.FOLDERS -> ExtendedFloatingActionButton(
+                        onClick = { showFolderDialog = true },
+                        icon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
+                        text = { Text("New Folder") }
+                    )
+                    VaultSection.TRASH -> Unit
+                }
             }
         }
     ) { innerPadding ->
@@ -218,21 +240,64 @@ fun VaultScreen(
                 .padding(horizontal = 16.dp)
         ) {
             Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = if (vaultMode == VaultMode.DECOY) "My Vault" else "Encrypted Vault",
-                        style = MaterialTheme.typography.headlineMedium
-                    )
-                    Text(
-                        text = "${activeItems.size} items • ${notes.size} notes • AES-256",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            if (selectedIds.isNotEmpty()) {
+                // F4: Multi-select contextual action bar
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { selectedIds = emptySet() }) {
+                                Icon(Icons.Default.Close, contentDescription = "Cancel selection")
+                            }
+                            Text(
+                                text = "${selectedIds.size} selected",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Row {
+                            IconButton(onClick = { showMoveFolderDialog = true }) {
+                                Icon(Icons.Default.DriveFileMove, contentDescription = "Move selected items to folder")
+                            }
+                            IconButton(onClick = {
+                                onTrashItems(selectedIds.toList())
+                                selectedIds = emptySet()
+                            }) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Move selected items to Recycle Bin",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = if (vaultMode == VaultMode.DECOY) "My Vault" else "Encrypted Vault",
+                            style = MaterialTheme.typography.headlineMedium
+                        )
+                        Text(
+                            text = "${activeItems.size} items • ${notes.size} notes • AES-256",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -241,7 +306,10 @@ fun VaultScreen(
                 items(VaultSection.entries) { section ->
                     FilterChip(
                         selected = selectedSection == section,
-                        onClick = { selectedSection = section },
+                        onClick = {
+                            selectedSection = section
+                            selectedIds = emptySet()
+                        },
                         label = {
                             val suffix = if (section == VaultSection.TRASH && trashedItems.isNotEmpty()) {
                                 " (${trashedItems.size})"
@@ -279,10 +347,17 @@ fun VaultScreen(
                             contentPadding = PaddingValues(bottom = 88.dp)
                         ) {
                             items(filteredMedia, key = { it.id }) { item ->
+                                val isSelected = item.id in selectedIds
                                 MediaThumbnailTile(
                                     item = item,
                                     imageLoader = imageLoader,
-                                    onClick = { viewingItem = item }
+                                    isSelected = isSelected,
+                                    selectionMode = selectedIds.isNotEmpty(),
+                                    onClick = {
+                                        if (selectedIds.isNotEmpty()) toggleSelection(item.id)
+                                        else viewingItem = item
+                                    },
+                                    onLongClick = { toggleSelection(item.id) }
                                 )
                             }
                         }
@@ -293,7 +368,7 @@ fun VaultScreen(
                     if (filteredDocs.isEmpty()) {
                         EmptyVaultCard(
                             title = "No hidden documents or audio",
-                            subtitle = "Import PDFs, receipts, IDs, or voice notes via SAF without broad storage permissions."
+                            subtitle = "Import PDFs, receipts, IDs, or voice notes via SAF without broad storage permissions. PDFs open in-app with zero temp files."
                         )
                     } else {
                         LazyColumn(
@@ -301,8 +376,20 @@ fun VaultScreen(
                             contentPadding = PaddingValues(bottom = 88.dp)
                         ) {
                             items(filteredDocs, key = { it.id }) { item ->
+                                val isSelected = item.id in selectedIds
                                 VaultItemRow(
                                     item = item,
+                                    isSelected = isSelected,
+                                    onClick = {
+                                        if (selectedIds.isNotEmpty()) {
+                                            toggleSelection(item.id)
+                                        } else if (isPdfItem(item)) {
+                                            viewingPdfItem = item
+                                        } else if (item.mediaType == VaultMediaType.AUDIO) {
+                                            viewingItem = item
+                                        }
+                                    },
+                                    onLongClick = { toggleSelection(item.id) },
                                     onUnhide = { onUnhideItem(item) },
                                     onTrash = { onMoveToTrash(item) }
                                 )
@@ -367,7 +454,7 @@ fun VaultScreen(
                     if (folders.isEmpty()) {
                         EmptyVaultCard(
                             title = "No albums yet",
-                            subtitle = "Create custom folders to organize your encrypted photos and videos."
+                            subtitle = "Create custom folders to organize your encrypted photos, videos, and files. Long-press any item to move it into a folder."
                         )
                     } else {
                         LazyColumn(
@@ -487,6 +574,66 @@ fun VaultScreen(
         )
     }
 
+    viewingPdfItem?.let { pdf ->
+        EncryptedPdfViewerDialog(
+            title = pdf.originalName,
+            blobFileName = pdf.blobFileName,
+            blobsDir = blobsDir,
+            streamCipher = streamCipher,
+            onDismiss = { viewingPdfItem = null }
+        )
+    }
+
+    if (showMoveFolderDialog) {
+        MoveToFolderDialog(
+            folders = folders,
+            itemCount = selectedIds.size,
+            onDismiss = { showMoveFolderDialog = false },
+            onSelectFolder = { folderId ->
+                onMoveItemsToFolder(selectedIds.toList(), folderId)
+                selectedIds = emptySet()
+                showMoveFolderDialog = false
+            }
+        )
+    }
+
+    if (showLeftoverOriginalsWarning) {
+        AlertDialog(
+            onDismissRequest = onDismissLeftoverOriginalsWarning,
+            title = { Text("Delete Original Copies") },
+            text = {
+                Text(
+                    "Your items are now encrypted inside VaultShield. Because Android's Photo Picker does not allow automatic deletion of the original copy for these items, please remove them from your Gallery app manually so they aren't left visible.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onDismissLeftoverOriginalsWarning()
+                    onBeforeExternalLaunch()
+                    val galleryIntent = Intent(Intent.ACTION_MAIN).apply {
+                        addCategory(Intent.CATEGORY_APP_GALLERY)
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                    runCatching { context.startActivity(galleryIntent) }
+                        .onFailure {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW).apply {
+                                        type = "image/*"
+                                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                    }
+                                )
+                            }
+                        }
+                }) { Text("Open Gallery") }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissLeftoverOriginalsWarning) { Text("Got It") }
+            }
+        )
+    }
+
     if (showNoteEditor) {
         NoteEditorDialog(
             existing = editingNote,
@@ -509,11 +656,20 @@ fun VaultScreen(
     }
 }
 
+private fun isPdfItem(item: VaultItemEntity): Boolean {
+    return item.mimeType.equals("application/pdf", ignoreCase = true) ||
+        item.originalName.endsWith(".pdf", ignoreCase = true)
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MediaThumbnailTile(
     item: VaultItemEntity,
     imageLoader: ImageLoader,
-    onClick: () -> Unit
+    isSelected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
 ) {
     val ref = remember(item.id, item.thumbFileName, item.blobFileName) {
         EncryptedBlobRef(
@@ -526,7 +682,11 @@ private fun MediaThumbnailTile(
             .aspectRatio(1f)
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(onClick = onClick),
+            .then(
+                if (isSelected) Modifier.border(3.dp, MaterialTheme.colorScheme.secondary, RoundedCornerShape(14.dp))
+                else Modifier
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center
     ) {
         AsyncImage(
@@ -536,6 +696,31 @@ private fun MediaThumbnailTile(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.3f))
+            )
+            Icon(
+                imageVector = Icons.Default.CheckCircle,
+                contentDescription = "Selected",
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(24.dp)
+                    .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+            )
+        } else if (selectionMode) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(22.dp)
+                    .border(2.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+            )
+        }
         if (item.mediaType == VaultMediaType.VIDEO) {
             Box(
                 modifier = Modifier
@@ -564,23 +749,35 @@ private fun MediaThumbnailTile(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VaultItemRow(
     item: VaultItemEntity,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onUnhide: () -> Unit,
     onTrash: () -> Unit
 ) {
+    val isPdf = isPdfItem(item)
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth()
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+            else MaterialTheme.colorScheme.surface
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = if (item.mediaType == VaultMediaType.AUDIO) Icons.Default.AudioFile else Icons.Default.Description,
+                imageVector = if (isSelected) Icons.Default.CheckCircle
+                else if (item.mediaType == VaultMediaType.AUDIO) Icons.Default.AudioFile
+                else Icons.Default.Description,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.size(30.dp)
@@ -593,8 +790,13 @@ private fun VaultItemRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val hint = when {
+                    isPdf -> "Tap to view PDF • "
+                    item.mediaType == VaultMediaType.AUDIO -> "Tap to play • "
+                    else -> ""
+                }
                 Text(
-                    "${formatBytes(item.sizeBytes)} • ${DateFormat.getDateInstance().format(Date(item.addedAtMillis))}",
+                    "$hint${formatBytes(item.sizeBytes)} • ${DateFormat.getDateInstance().format(Date(item.addedAtMillis))}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -607,6 +809,55 @@ private fun VaultItemRow(
             }
         }
     }
+}
+
+@Composable
+private fun MoveToFolderDialog(
+    folders: List<VaultFolderEntity>,
+    itemCount: Int,
+    onDismiss: () -> Unit,
+    onSelectFolder: (Long?) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Move $itemCount item(s) to Folder") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = { onSelectFolder(null) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("No Folder (Root)")
+                }
+                if (folders.isEmpty()) {
+                    Text(
+                        "Create a folder in the Folders tab first to organize items into albums.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    folders.forEach { folder ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectFolder(folder.id) }
+                                .padding(horizontal = 10.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            Spacer(Modifier.width(10.dp))
+                            Text(folder.name, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @OptIn(UnstableApi::class)
@@ -798,12 +1049,11 @@ private fun formatBytes(bytes: Long): String {
     val kb = bytes / 1024.0
     if (kb < 1024.0) return "%.1f KB".format(kb)
     val mb = kb / 1024.0
-    if (mb < 1024.0) return "%.1f MB".format(mb)
-    return "%.2f GB".format(mb / 1024.0)
+    return "%.1f MB".format(mb)
 }
 
-private fun formatDuration(ms: Long): String {
-    val totalSec = ms / 1000L
+private fun formatDuration(durationMillis: Long): String {
+    val totalSec = (durationMillis / 1000L).coerceAtLeast(0L)
     val m = totalSec / 60L
     val s = totalSec % 60L
     return "%d:%02d".format(m, s)

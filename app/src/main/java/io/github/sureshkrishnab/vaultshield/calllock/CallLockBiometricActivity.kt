@@ -2,14 +2,20 @@ package io.github.sureshkrishnab.vaultshield.calllock
 
 import android.os.Bundle
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import io.github.sureshkrishnab.vaultshield.VaultShieldApplication
+import io.github.sureshkrishnab.vaultshield.security.BiometricCryptoHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Lightweight translucent Activity trampoline launched from CallLockOverlayManager
- * to present a Class 3 BiometricPrompt over incoming calls.
+ * to present a CryptoObject-bound Class 3 BiometricPrompt over incoming calls (S7).
  */
 class CallLockBiometricActivity : AppCompatActivity() {
 
@@ -24,6 +30,25 @@ class CallLockBiometricActivity : AppCompatActivity() {
             BiometricManager.BIOMETRIC_SUCCESS
 
         if (!canAuth) {
+            finish()
+            return
+        }
+
+        val crypto = BiometricCryptoHelper.createCryptoObject()
+        if (crypto !is BiometricCryptoHelper.CryptoObjectResult.Ready) {
+            if (crypto is BiometricCryptoHelper.CryptoObjectResult.KeyInvalidated) {
+                val app = application as? VaultShieldApplication
+                CoroutineScope(Dispatchers.IO).launch {
+                    app?.prefsStore?.update {
+                        it.copy(biometricEnabled = false, biometricInvalidatedNotice = true)
+                    }
+                }
+                Toast.makeText(
+                    this,
+                    "New biometric enrolled. Enter PIN to unlock.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
             finish()
             return
         }
@@ -54,6 +79,6 @@ class CallLockBiometricActivity : AppCompatActivity() {
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .setNegativeButtonText("Use PIN")
             .build()
-        prompt.authenticate(info)
+        prompt.authenticate(info, crypto.cryptoObject)
     }
 }

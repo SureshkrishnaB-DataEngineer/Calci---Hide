@@ -1,5 +1,6 @@
 package io.github.sureshkrishnab.vaultshield.data.backup
 
+import com.google.crypto.tink.subtle.AesGcmHkdfStreaming
 import io.github.sureshkrishnab.vaultshield.data.local.SecretNoteEntity
 import io.github.sureshkrishnab.vaultshield.data.local.VaultFolderEntity
 import io.github.sureshkrishnab.vaultshield.data.local.VaultItemEntity
@@ -12,18 +13,11 @@ import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
-import java.security.SecureRandom
 import java.util.UUID
-import javax.crypto.Cipher
-import javax.crypto.CipherInputStream
-import javax.crypto.CipherOutputStream
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 
 @Serializable
 data class VaultBackupFolder(
@@ -67,29 +61,46 @@ data class ParsedBackupResult(
     val stagingDir: File
 )
 
+data class BackupVerifySummary(
+    val formatVersion: Int,
+    val iterations: Int,
+    val folderCount: Int,
+    val itemCount: Int,
+    val noteCount: Int,
+    val blobCount: Int,
+    val totalPlaintextBytes: Long
+)
+
 /**
- * Passphrase-encrypted streaming `.pvault` backup/restore engine via SAF.
- * Format:
- *   [4B magic "PVLT"][4B version=1][16B salt][12B GCM IV][4B iterations]
- *   [AES-256-GCM encrypted payload stream:
+ * Passphrase-encrypted streaming `.pvault` v2 backup/restore engine via SAF.
+ *
+ * Format v2 (S2 + S8):
+ *   [4B magic "PVLT"][4B version=2][16B salt][4B iterations >= 600,000]
+ *   [Tink AesGcmHkdfStreaming (AES256_GCM_HKDF_4KB) authenticated segment stream:
  *      [4B manifestLen <= 5MB][manifest UTF-8 JSON]
  *      [4B blobCount]
  *      repeated blobCount times: [4B nameLen][name UTF-8][8B plainLen][plainBytes]
  *   ]
- * Uses streaming I/O and atomic staging directory swap on restore to prevent OOM and partial writes.
+ *
+ * Uses constant 4 KB segment memory (zero OOM on multi-GB vaults) and zero plaintext temp files.
  */
 object EncryptedBackupManager {
     val MAGIC_HEADER = byteArrayOf('P'.code.toByte(), 'V'.code.toByte(), 'L'.code.toByte(), 'T'.code.toByte())
-    const val FORMAT_VERSION = 1
+    const val FORMAT_VERSION = 2
     const val MAX_MANIFEST_BYTES = 5 * 1024 * 1024 // 5 MB safety cap
     const val MAX_BLOB_NAME_BYTES = 256
-    private const val GCM_IV_BYTES = 12
-    private const val GCM_TAG_BITS = 128
+    private const val SEGMENT_SIZE_BYTES = 4096
     private const val BUFFER_SIZE = 64 * 1024
+
+    private val STREAM_AAD = "vaultshield_pvault_v2".toByteArray(StandardCharsets.UTF_8)
 
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+    }
+
+    private fun newStreamingAead(keyBytes: ByteArray): AesGcmHkdfStreaming {
+        return AesGcmHkdfStreaming(keyBytes, "HmacSha256", 32, SEGMENT_SIZE_BYTES, 0)
     }
 
     fun exportBackup(
@@ -100,9 +111,14 @@ object EncryptedBackupManager {
         notes: List<SecretNoteEntity>,
         blobsDir: File,
         streamCipher: VaultStreamCipher,
-        iterations: Int = PinHasher.ITERATIONS
+        iterations: Int = PinHasher.BACKUP_ITERATIONS
     ) {
-        require(passphrase.length >= 8) { "Backup passphrase must be at least 8 characters." }
+        require(PinHasher.isValidBackupPassphrase(passphrase)) {
+            "Backup passphrase must be at least ${PinHasher.MIN_BACKUP_PASSPHRASE_LENGTH} characters."
+        }
+        require(iterations in PinHasher.MIN_BACKUP_ITERATIONS..PinHasher.MAX_BACKUP_ITERATIONS) {
+            "Backup KDF iterations must be at least ${PinHasher.MIN_BACKUP_ITERATIONS}."
+        }
 
         val manifest = VaultBackupManifest(
             schemaVersion = 1,
@@ -131,35 +147,20 @@ object EncryptedBackupManager {
         }
 
         val salt = PinHasher.generateSalt()
-        val iv = ByteArray(GCM_IV_BYTES).also { SecureRandom().nextBytes(it) }
-        val chars = passphrase.toCharArray()
-        val keyBytes = try {
-            PinHasher.deriveKey(chars, salt, iterations)
-        } finally {
-            chars.fill('\u0000')
-        }
+        val keyBytes = PinHasher.deriveKeyFromString(passphrase, salt, iterations)
 
         try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-                init(
-                    Cipher.ENCRYPT_MODE,
-                    SecretKeySpec(keyBytes, "AES"),
-                    GCMParameterSpec(GCM_TAG_BITS, iv)
-                )
-                updateAAD(MAGIC_HEADER)
-            }
-
+            val streamingAead = newStreamingAead(keyBytes)
             BufferedOutputStream(outputStream, BUFFER_SIZE).use { buffered ->
                 val headerOut = DataOutputStream(buffered)
                 headerOut.write(MAGIC_HEADER)
                 headerOut.writeInt(FORMAT_VERSION)
                 headerOut.write(salt)
-                headerOut.write(iv)
                 headerOut.writeInt(iterations)
                 headerOut.flush()
 
-                CipherOutputStream(buffered, cipher).use { cos ->
-                    DataOutputStream(cos).use { dos ->
+                streamingAead.newEncryptingStream(buffered, STREAM_AAD).use { encOut ->
+                    DataOutputStream(encOut).use { dos ->
                         dos.writeInt(manifestBytes.size)
                         dos.write(manifestBytes)
 
@@ -174,11 +175,10 @@ object EncryptedBackupManager {
                             dos.writeInt(nameBytes.size)
                             dos.write(nameBytes)
 
-                            // Stream directly through Tink SeekableByteChannel so zero plaintext temp files hit disk.
-                            // Tink requires one read() call before SeekableByteChannelDecrypter.size() can be queried.
+                            // Stream directly through Tink SeekableByteChannel (prime read before size()).
                             streamCipher.openSeekableDecryptChannel(encFile, item.blobFileName).use { channel ->
                                 val rawBuf = ByteArray(BUFFER_SIZE)
-                                val byteBuffer = java.nio.ByteBuffer.wrap(rawBuf)
+                                val byteBuffer = ByteBuffer.wrap(rawBuf)
                                 try {
                                     byteBuffer.clear()
                                     val firstRead = channel.read(byteBuffer)
@@ -208,43 +208,38 @@ object EncryptedBackupManager {
     }
 
     /**
-     * Variant for pure-JVM backup export/verification without StreamingAead wrapper.
+     * Pure-JVM helper for unit testing the v2 streaming format.
      */
     fun exportPlainPayloadForTest(
         passphrase: String,
         outputStream: OutputStream,
         manifest: VaultBackupManifest,
         blobs: Map<String, ByteArray>,
-        iterations: Int = 1_000
+        iterations: Int = PinHasher.BACKUP_ITERATIONS
     ) {
-        require(passphrase.length >= 8) { "Backup passphrase must be at least 8 characters." }
+        require(PinHasher.isValidBackupPassphrase(passphrase)) {
+            "Backup passphrase must be at least ${PinHasher.MIN_BACKUP_PASSPHRASE_LENGTH} characters."
+        }
+        require(iterations in PinHasher.MIN_BACKUP_ITERATIONS..PinHasher.MAX_BACKUP_ITERATIONS) {
+            "Backup KDF iterations must be at least ${PinHasher.MIN_BACKUP_ITERATIONS}."
+        }
         val manifestBytes = json.encodeToString(VaultBackupManifest.serializer(), manifest)
             .toByteArray(StandardCharsets.UTF_8)
         require(manifestBytes.size <= MAX_MANIFEST_BYTES) {
             "Backup manifest exceeds 5 MB limit."
         }
         val salt = PinHasher.generateSalt()
-        val iv = ByteArray(GCM_IV_BYTES).also { SecureRandom().nextBytes(it) }
-        val chars = passphrase.toCharArray()
-        val keyBytes = try {
-            PinHasher.deriveKey(chars, salt, iterations)
-        } finally {
-            chars.fill('\u0000')
-        }
+        val keyBytes = PinHasher.deriveKeyFromString(passphrase, salt, iterations)
         try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-                init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
-                updateAAD(MAGIC_HEADER)
-            }
+            val streamingAead = newStreamingAead(keyBytes)
             val headerOut = DataOutputStream(outputStream)
             headerOut.write(MAGIC_HEADER)
             headerOut.writeInt(FORMAT_VERSION)
             headerOut.write(salt)
-            headerOut.write(iv)
             headerOut.writeInt(iterations)
             headerOut.flush()
-            CipherOutputStream(outputStream, cipher).use { cos ->
-                DataOutputStream(cos).use { dos ->
+            streamingAead.newEncryptingStream(outputStream, STREAM_AAD).use { encOut ->
+                DataOutputStream(encOut).use { dos ->
                     dos.writeInt(manifestBytes.size)
                     dos.write(manifestBytes)
                     dos.writeInt(blobs.size)
@@ -264,8 +259,8 @@ object EncryptedBackupManager {
     }
 
     /**
-     * Validates header, decrypts into a staging directory, verifies the 5 MB manifest cap,
-     * and returns re-encrypted blob staging files ready for atomic swap into vault_blobs/.
+     * Validates header, decrypts streaming v2 archive into staging, checks 5 MB manifest cap,
+     * and re-encrypts blobs into per-vault staging files (S2/S4/S8).
      */
     fun importToStaging(
         passphrase: String,
@@ -285,33 +280,22 @@ object EncryptedBackupManager {
                 require(magic.contentEquals(MAGIC_HEADER)) { "Invalid .pvault backup header." }
 
                 val version = headerIn.readInt()
-                require(version == FORMAT_VERSION) { "Unsupported .pvault version: $version" }
+                require(version == FORMAT_VERSION) {
+                    "Unsupported .pvault format version: $version (expected v$FORMAT_VERSION)."
+                }
 
                 val salt = ByteArray(PinHasher.SALT_BYTES)
                 headerIn.readFully(salt)
-                val iv = ByteArray(GCM_IV_BYTES)
-                headerIn.readFully(iv)
                 val iterations = headerIn.readInt()
-                require(iterations in 1_000..1_000_000) { "Invalid backup KDF iterations." }
-
-                val chars = passphrase.toCharArray()
-                keyBytes = try {
-                    PinHasher.deriveKey(chars, salt, iterations)
-                } finally {
-                    chars.fill('\u0000')
+                require(iterations in PinHasher.MIN_BACKUP_ITERATIONS..PinHasher.MAX_BACKUP_ITERATIONS) {
+                    "Backup KDF iterations below required minimum (${PinHasher.MIN_BACKUP_ITERATIONS})."
                 }
 
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-                    init(
-                        Cipher.DECRYPT_MODE,
-                        SecretKeySpec(keyBytes, "AES"),
-                        GCMParameterSpec(GCM_TAG_BITS, iv)
-                    )
-                    updateAAD(MAGIC_HEADER)
-                }
+                keyBytes = PinHasher.deriveKeyFromString(passphrase, salt, iterations)
+                val streamingAead = newStreamingAead(keyBytes!!)
 
-                CipherInputStream(buffered, cipher).use { cis ->
-                    DataInputStream(cis).use { dis ->
+                streamingAead.newDecryptingStream(buffered, STREAM_AAD).use { decIn ->
+                    DataInputStream(decIn).use { dis ->
                         val manifestLen = dis.readInt()
                         require(manifestLen in 1..MAX_MANIFEST_BYTES) {
                             "Backup manifest size invalid or exceeds 5 MB cap ($manifestLen bytes)."
@@ -332,7 +316,7 @@ object EncryptedBackupManager {
                             val nameBytes = ByteArray(nameLen)
                             dis.readFully(nameBytes)
                             val blobName = String(nameBytes, StandardCharsets.UTF_8)
-                            require(!blobName.contains('/') && !blobName.contains("..")) {
+                            require(!blobName.contains('/') && !blobName.contains('\\') && !blobName.contains("..")) {
                                 "Unsafe blob path in backup archive."
                             }
                             val blobLen = dis.readLong()
@@ -362,21 +346,109 @@ object EncryptedBackupManager {
     }
 
     /**
-     * Atomically promotes staged encrypted blobs into [targetBlobsDir] and cleans up staging.
+     * Authenticates and reads every segment of a `.pvault` backup without modifying any vault data (F1).
      */
-    fun commitStagedBlobs(result: ParsedBackupResult, targetBlobsDir: File) {
-        targetBlobsDir.mkdirs()
-        try {
-            for ((name, stagedFile) in result.stagedBlobs) {
-                val target = File(targetBlobsDir, name)
-                if (!stagedFile.renameTo(target)) {
-                    stagedFile.copyTo(target, overwrite = true)
-                    stagedFile.delete()
+    fun verifyBackup(passphrase: String, inputStream: InputStream): BackupVerifySummary {
+        var keyBytes: ByteArray? = null
+        return try {
+            BufferedInputStream(inputStream, BUFFER_SIZE).use { buffered ->
+                val headerIn = DataInputStream(buffered)
+                val magic = ByteArray(4)
+                headerIn.readFully(magic)
+                require(magic.contentEquals(MAGIC_HEADER)) { "Invalid .pvault backup header." }
+
+                val version = headerIn.readInt()
+                require(version == FORMAT_VERSION) {
+                    "Unsupported .pvault format version: $version (expected v$FORMAT_VERSION)."
+                }
+                val salt = ByteArray(PinHasher.SALT_BYTES)
+                headerIn.readFully(salt)
+                val iterations = headerIn.readInt()
+                require(iterations in PinHasher.MIN_BACKUP_ITERATIONS..PinHasher.MAX_BACKUP_ITERATIONS) {
+                    "Backup KDF iterations below required minimum (${PinHasher.MIN_BACKUP_ITERATIONS})."
+                }
+
+                keyBytes = PinHasher.deriveKeyFromString(passphrase, salt, iterations)
+                val streamingAead = newStreamingAead(keyBytes!!)
+
+                streamingAead.newDecryptingStream(buffered, STREAM_AAD).use { decIn ->
+                    DataInputStream(decIn).use { dis ->
+                        val manifestLen = dis.readInt()
+                        require(manifestLen in 1..MAX_MANIFEST_BYTES) {
+                            "Backup manifest size invalid or exceeds 5 MB cap."
+                        }
+                        val manifestBytes = ByteArray(manifestLen)
+                        dis.readFully(manifestBytes)
+                        val manifest = json.decodeFromString(
+                            VaultBackupManifest.serializer(),
+                            String(manifestBytes, StandardCharsets.UTF_8)
+                        )
+                        val blobCount = dis.readInt()
+                        require(blobCount in 0..100_000) { "Invalid blob count in backup." }
+                        var totalBytes = 0L
+                        val buf = ByteArray(BUFFER_SIZE)
+                        repeat(blobCount) {
+                            val nameLen = dis.readInt()
+                            require(nameLen in 1..MAX_BLOB_NAME_BYTES) { "Invalid blob name length." }
+                            val nameBytes = ByteArray(nameLen)
+                            dis.readFully(nameBytes)
+                            val blobLen = dis.readLong()
+                            require(blobLen >= 0L) { "Negative blob length in backup archive." }
+                            val bounded = BoundedInputStream(dis, blobLen)
+                            while (true) {
+                                val read = bounded.read(buf)
+                                if (read <= 0) break
+                                totalBytes += read
+                            }
+                        }
+                        BackupVerifySummary(
+                            formatVersion = version,
+                            iterations = iterations,
+                            folderCount = manifest.folders.size,
+                            itemCount = manifest.items.size,
+                            noteCount = manifest.notes.size,
+                            blobCount = blobCount,
+                            totalPlaintextBytes = totalBytes
+                        )
+                    }
                 }
             }
         } finally {
-            result.stagingDir.deleteRecursively()
+            keyBytes?.fill(0)
         }
+    }
+
+    /**
+     * Moves only non-duplicate staged blobs into [targetBlobsDir], returning the list of files
+     * actually moved so the caller can roll them back if the Room DB transaction fails (S4).
+     */
+    fun promoteNonDuplicateBlobs(
+        result: ParsedBackupResult,
+        targetBlobsDir: File,
+        existingBlobNames: Set<String>
+    ): List<File> {
+        targetBlobsDir.mkdirs()
+        val moved = mutableListOf<File>()
+        try {
+            for ((name, stagedFile) in result.stagedBlobs) {
+                if (name in existingBlobNames) continue
+                val target = File(targetBlobsDir, name)
+                if (target.exists()) continue
+                if (!stagedFile.renameTo(target)) {
+                    stagedFile.copyTo(target, overwrite = false)
+                    stagedFile.delete()
+                }
+                moved += target
+            }
+            return moved
+        } catch (t: Throwable) {
+            moved.forEach { runCatching { it.delete() } }
+            throw t
+        }
+    }
+
+    fun cleanupStaging(result: ParsedBackupResult) {
+        result.stagingDir.deleteRecursively()
     }
 
     private class BoundedInputStream(

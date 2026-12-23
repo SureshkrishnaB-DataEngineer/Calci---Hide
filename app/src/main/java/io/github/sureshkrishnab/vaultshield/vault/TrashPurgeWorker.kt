@@ -12,8 +12,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Periodic 30-day Recycle Bin auto-purge worker.
- * Runs safely only when the vault database passphrase is available in session (or skips quietly
- * while locked so no key is ever left exposed on disk for background purge).
+ * Purges expired trashed items from the currently unlocked vault session (Real or Decoy)
+ * without ever exposing database keys on disk while locked.
  */
 class TrashPurgeWorker(
     appContext: Context,
@@ -22,13 +22,13 @@ class TrashPurgeWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? VaultShieldApplication ?: return Result.success()
-        val db = app.activeDatabaseOrNull() ?: return Result.success()
+        val session = app.activeSessionOrNull() ?: return Result.success()
         val cutoffMillis = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(RETENTION_DAYS)
-        val expired = db.vaultItemDao().getExpiredTrashedItems(cutoffMillis)
+        val expired = session.database.vaultItemDao().getExpiredTrashedItems(cutoffMillis)
         for (item in expired) {
-            File(app.blobsDir, item.blobFileName).delete()
-            item.thumbFileName?.let { File(app.blobsDir, it).delete() }
-            db.vaultItemDao().deleteById(item.id)
+            File(session.blobsDir, item.blobFileName).delete()
+            item.thumbFileName?.let { File(session.blobsDir, it).delete() }
+            session.database.vaultItemDao().deleteById(item.id)
         }
         return Result.success()
     }

@@ -28,8 +28,9 @@ Everything you put into VaultShield remains strictly inside your device's privat
 | `CAMERA` | Captures an optional encrypted selfie after repeated failed unlock attempts. | Yes — only needed for Intruder Selfie |
 | `POST_NOTIFICATIONS` | Shows discreet status notifications for background imports. | Yes |
 | `USE_BIOMETRIC` | Enables optional Class 3 biometric unlock for App Lock and Call Lock. Biometric data stays in Android's hardware keystore. | Yes |
+| Shizuku IPC (optional) | If you install Shizuku and grant permission inside the **Hide** tab, VaultShield asks Shizuku to disable/enable user-selected apps locally (`pm disable-user` / `pm enable --user 0`). VaultShield never reads app data or sends anything off-device. | Yes — only needed for Hide Apps |
 
-VaultShield does **not** request `INTERNET`, `READ_CALL_LOG`, `READ_CONTACTS`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `MANAGE_EXTERNAL_STORAGE`, or `BIND_ACCESSIBILITY_SERVICE`.
+VaultShield does **not** request `INTERNET`, `READ_CALL_LOG`, `READ_CONTACTS`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `MANAGE_EXTERNAL_STORAGE`, `QUERY_ALL_PACKAGES`, or `BIND_ACCESSIBILITY_SERVICE`.
 
 ## 4. Disguise & Security Limitations
 

@@ -41,3 +41,12 @@
 # Coil 3
 -keep class coil3.** { *; }
 -dontwarn coil3.**
+
+# Shizuku binder IPC & UserService
+-keep class rikka.shizuku.** { *; }
+-keep class moe.shizuku.** { *; }
+-dontwarn rikka.shizuku.**
+-dontwarn moe.shizuku.**
+-keep class io.github.sureshkrishnab.vaultshield.apphide.IAppHideService { *; }
+-keep class io.github.sureshkrishnab.vaultshield.apphide.IAppHideService$** { *; }
+-keep class io.github.sureshkrishnab.vaultshield.apphide.ShizukuAppHideUserService { *; }

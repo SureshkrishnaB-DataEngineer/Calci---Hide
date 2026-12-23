@@ -7,6 +7,8 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import coil3.ImageLoader
+import io.github.sureshkrishnab.vaultshield.apphide.AppHideDecisionEngine
+import io.github.sureshkrishnab.vaultshield.apphide.ShizukuAppHideManager
 import io.github.sureshkrishnab.vaultshield.data.local.EncryptedPrefsStore
 import io.github.sureshkrishnab.vaultshield.data.local.VaultDatabase
 import io.github.sureshkrishnab.vaultshield.security.IntruderCameraCapture
@@ -19,7 +21,11 @@ import io.github.sureshkrishnab.vaultshield.vault.MediaExportManager
 import io.github.sureshkrishnab.vaultshield.vault.MediaImportManager
 import io.github.sureshkrishnab.vaultshield.vault.TrashPurgeWorker
 import io.github.sureshkrishnab.vaultshield.vault.createZeroLeakImageLoader
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -66,6 +72,12 @@ class VaultShieldApplication : Application() {
     val intruderCameraCapture: IntruderCameraCapture by lazy {
         IntruderCameraCapture(this, intruderBlobsDir)
     }
+
+    val appHideManager: ShizukuAppHideManager by lazy {
+        ShizukuAppHideManager(this)
+    }
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
     private var activeSession: ActiveVaultSession? = null
@@ -143,6 +155,43 @@ class VaultShieldApplication : Application() {
         externalPickerGraceActive = false
         closeActiveSession()
         sessionLockManager.lock()
+    }
+
+    /**
+     * Re-hides temporarily opened Shizuku-hidden apps and updates `vault_prefs.pb`
+     * (and `hidden_apps` DB table when Real vault is currently unlocked).
+     */
+    suspend fun rehidePackages(packages: List<String>): Int {
+        if (packages.isEmpty()) return 0
+        var hiddenCount = 0
+        val succeeded = mutableSetOf<String>()
+        for (pkg in packages) {
+            if (!AppHideDecisionEngine.isValidPackageName(pkg)) continue
+            val res = appHideManager.setAppHidden(pkg, true)
+            if (res.isSuccess) {
+                succeeded += pkg
+                hiddenCount++
+            }
+        }
+        if (succeeded.isNotEmpty()) {
+            prefsStore.update { curr ->
+                curr.copy(
+                    temporarilyUnhiddenPackages = curr.temporarilyUnhiddenPackages - succeeded
+                )
+            }
+            val realSession = activeSessionOrNull()?.takeIf { it.mode == VaultMode.REAL }
+            if (realSession != null) {
+                for (pkg in succeeded) {
+                    runCatching { realSession.database.hiddenAppDao().setHiddenState(pkg, true) }
+                }
+            }
+        }
+        return hiddenCount
+    }
+
+    fun rehidePackagesAsync(packages: List<String>) {
+        if (packages.isEmpty()) return
+        appScope.launch { rehidePackages(packages) }
     }
 
     /**

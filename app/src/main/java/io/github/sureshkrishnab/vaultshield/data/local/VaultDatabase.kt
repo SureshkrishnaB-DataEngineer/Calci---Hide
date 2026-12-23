@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.sureshkrishnab.vaultshield.security.VaultMode
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
@@ -13,9 +15,10 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         VaultItemEntity::class,
         SecretNoteEntity::class,
         LockedAppEntity::class,
-        IntruderLogEntity::class
+        IntruderLogEntity::class,
+        HiddenAppEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class VaultDatabase : RoomDatabase() {
@@ -24,10 +27,29 @@ abstract class VaultDatabase : RoomDatabase() {
     abstract fun secretNoteDao(): SecretNoteDao
     abstract fun lockedAppDao(): LockedAppDao
     abstract fun intruderLogDao(): IntruderLogDao
+    abstract fun hiddenAppDao(): HiddenAppDao
 
     companion object {
         const val REAL_DB_NAME = "vault_real.db"
         const val DECOY_DB_NAME = "vault_decoy.db"
+
+        /** Lossless migration adding `hidden_apps` for Shizuku-based app hiding (v1.2.0). */
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `hidden_apps` (
+                        `packageName` TEXT NOT NULL,
+                        `displayLabel` TEXT NOT NULL,
+                        `isHidden` INTEGER NOT NULL,
+                        `addedAtMillis` INTEGER NOT NULL,
+                        `lastOpenedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`packageName`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         @Volatile
         private var sqlCipherLoaded = false
@@ -65,6 +87,7 @@ abstract class VaultDatabase : RoomDatabase() {
                 dbName
             )
                 .openHelperFactory(factory)
+                .addMigrations(MIGRATION_1_2)
                 .build()
         }
     }

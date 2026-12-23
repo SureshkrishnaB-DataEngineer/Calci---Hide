@@ -4,8 +4,15 @@
 
 > **Zero Network Permission:** VaultShield does **not** request `INTERNET`. Nothing ever leaves your device unless you explicitly export an encrypted `.pvault` backup or unhide a file.
 
-## Features (v1.1.0)
+## Features (v1.2.0)
 
+- **Real App Hiding Inside Calculator (Shizuku, No Root, 100% Offline)**
+  - Uses Shizuku (`dev.rikka.shizuku` 13.1.5) via an AIDL `UserService` running `pm disable-user --user 0` / `pm enable --user 0` with strict package-name validation and zero shell interpolation.
+  - Genuinely removes selected apps from the home screen and app drawer while keeping 100% of app data and logins.
+  - Open hidden apps directly from the **Hide** tab (Real vault only — completely absent in **Decoy** mode).
+  - Auto re-hides temporarily opened apps when you leave them (after a 5 s launch grace), turn the screen off, or tap **Lock Vault**.
+  - Protects VaultShield, Shizuku, the default launcher, and critical Android packages from being hidden, and provides a copyable emergency recovery command (`adb shell pm enable --user 0 <package>`).
+  - *Note:* Requires one-time Shizuku setup via Wireless Debugging (Android 11+); on non-rooted phones Shizuku must be restarted after reboot.
 - **Working Calculator Disguise (`DEG` / `RAD` + Landscape)**
   - Evaluates arithmetic, powers, factorials, logarithms, percentages, and trig in both degrees and radians.
   - Enter your 6–12 digit **Master PIN** + `=` to unlock the real vault; enter an optional **Decoy PIN** + `=` to open an isolated decoy vault.
@@ -17,7 +24,7 @@
   - Locked-state background imports (`MediaImportWorker`) and intruder selfies seal per-file keys to the Real vault's ECIES public key and are unsealed on the next Real vault unlock.
 - **Strict Real vs. Decoy Isolation**
   - Separate SQLCipher databases (`vault_real.db` / `vault_decoy.db`), separate blob directories (`vault_blobs_real/` / `vault_blobs_decoy/`), and independent media encryption keys.
-  - In Decoy mode, App Lock, Call Lock, Disguise, Biometrics, Intruder Logs, Backup/Restore, and Permissions controls are hidden.
+  - In Decoy mode, Hide Apps, App Lock, Call Lock, Disguise, Biometrics, Intruder Logs, Backup/Restore, and Permissions controls are hidden.
 - **Zero-Temp-File Vault**
   - Photos, videos, audio, and documents stream directly through Tink `StreamingAead`.
   - In-app PDF viewer (`PdfRenderer` + `StorageManager.openProxyFileDescriptor`) renders encrypted PDFs without writing plaintext to disk.

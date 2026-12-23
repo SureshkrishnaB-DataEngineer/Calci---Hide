@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.room.withTransaction
 import io.github.sureshkrishnab.vaultshield.applock.AppLockMonitorService
 import io.github.sureshkrishnab.vaultshield.data.backup.EncryptedBackupManager
+import io.github.sureshkrishnab.vaultshield.data.local.HiddenAppEntity
 import io.github.sureshkrishnab.vaultshield.data.local.IntruderLogEntity
 import io.github.sureshkrishnab.vaultshield.data.local.LockType
 import io.github.sureshkrishnab.vaultshield.data.local.LockedAppEntity
@@ -56,6 +58,7 @@ import io.github.sureshkrishnab.vaultshield.security.VaultKeyBundle
 import io.github.sureshkrishnab.vaultshield.security.VaultKeyEnvelope
 import io.github.sureshkrishnab.vaultshield.security.VaultMode
 import io.github.sureshkrishnab.vaultshield.security.VaultStreamCipher
+import io.github.sureshkrishnab.vaultshield.ui.apphide.HideAppsScreen
 import io.github.sureshkrishnab.vaultshield.ui.applock.AppLockScreen
 import io.github.sureshkrishnab.vaultshield.ui.calculator.CalculatorGateScreen
 import io.github.sureshkrishnab.vaultshield.ui.calllock.CallLockScreen
@@ -100,16 +103,19 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
 
         val app = application as VaultShieldApplication
+        app.appHideManager.registerListeners()
 
         setContent {
             val prefsState by app.prefsStore.prefsStateFlow.collectAsState(initial = PrefsLoadState.Loading)
             val vaultMode by app.sessionLockManager.vaultMode.collectAsState()
+            val shizukuStatus by app.appHideManager.status.collectAsState()
             val scope = rememberCoroutineScope()
 
             var activeSession by remember { mutableStateOf<ActiveVaultSession?>(null) }
             var selectedTab by remember { mutableIntStateOf(0) }
             var statusHint by remember { mutableStateOf<String?>(null) }
             var backupStatusMessage by remember { mutableStateOf<String?>(null) }
+            var hideAppsStatusMessage by remember { mutableStateOf<String?>(null) }
             var rotatedRecoveryKey by remember { mutableStateOf<String?>(null) }
             var showLeftoverOriginalsWarning by remember { mutableStateOf(false) }
             var recoveryError by remember { mutableStateOf<String?>(null) }
@@ -509,6 +515,13 @@ class MainActivity : AppCompatActivity() {
                                                 if (unlockedMode == VaultMode.REAL) {
                                                     flushPendingRealQueues(app, opened, unlockedKeys.hybridPrivateKeysetJson)
                                                     app.cleanupOrphanBlobs(opened)
+                                                    val latestPrefs = app.prefsStore.prefsFlow.first()
+                                                    for (h in opened.database.hiddenAppDao().getAll()) {
+                                                        val shouldBeHidden = h.packageName !in latestPrefs.temporarilyUnhiddenPackages
+                                                        if (h.isHidden != shouldBeHidden) {
+                                                            opened.database.hiddenAppDao().setHiddenState(h.packageName, shouldBeHidden)
+                                                        }
+                                                    }
                                                 }
                                                 app.prefsStore.update {
                                                     it.copy(
@@ -591,9 +604,11 @@ class MainActivity : AppCompatActivity() {
                                 .collectAsState(initial = emptyList())
                             val intruderLogs by remember(db) { db.intruderLogDao().observeAll() }
                                 .collectAsState(initial = emptyList())
+                            val hiddenApps by remember(db) { db.hiddenAppDao().observeAll() }
+                                .collectAsState(initial = emptyList())
 
-                            // S3: Keep Decoy strictly on Vault (0) or Settings (3)
-                            val effectiveTab = if (isDecoy && (selectedTab == 1 || selectedTab == 2)) 0 else selectedTab
+                            // S3: Keep Decoy strictly on Vault (0) or Settings (4) — zero App Hide / Lock hints
+                            val effectiveTab = if (isDecoy && selectedTab in 1..3) 0 else selectedTab
 
                             Scaffold(
                                 bottomBar = {
@@ -608,19 +623,25 @@ class MainActivity : AppCompatActivity() {
                                             NavigationBarItem(
                                                 selected = effectiveTab == 1,
                                                 onClick = { selectedTab = 1 },
-                                                icon = { Icon(Icons.Default.Lock, contentDescription = null) },
-                                                label = { Text("App Lock") }
+                                                icon = { Icon(Icons.Default.VisibilityOff, contentDescription = null) },
+                                                label = { Text("Hide") }
                                             )
                                             NavigationBarItem(
                                                 selected = effectiveTab == 2,
                                                 onClick = { selectedTab = 2 },
+                                                icon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                                                label = { Text("Lock") }
+                                            )
+                                            NavigationBarItem(
+                                                selected = effectiveTab == 3,
+                                                onClick = { selectedTab = 3 },
                                                 icon = { Icon(Icons.Default.Call, contentDescription = null) },
-                                                label = { Text("Call Lock") }
+                                                label = { Text("Calls") }
                                             )
                                         }
                                         NavigationBarItem(
-                                            selected = effectiveTab == 3,
-                                            onClick = { selectedTab = 3 },
+                                            selected = effectiveTab == 4,
+                                            onClick = { selectedTab = 4 },
                                             icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                                             label = { Text("Settings") }
                                         )
@@ -751,7 +772,132 @@ class MainActivity : AppCompatActivity() {
                                             }
                                         )
 
-                                        1 -> AppLockScreen(
+                                        1 -> HideAppsScreen(
+                                            shizukuStatus = shizukuStatus,
+                                            hiddenApps = hiddenApps,
+                                            autoRehideEnabled = prefs.autoRehideHiddenApps,
+                                            statusMessage = hideAppsStatusMessage,
+                                            defaultLauncherPackage = remember { app.appHideManager.getDefaultLauncherPackage() },
+                                            onRefreshShizuku = {
+                                                app.appHideManager.refreshStatus()
+                                                hideAppsStatusMessage = null
+                                            },
+                                            onRequestShizukuPermission = {
+                                                val requested = app.appHideManager.requestPermission()
+                                                if (!requested) {
+                                                    hideAppsStatusMessage = "Start Shizuku first, then tap Grant."
+                                                }
+                                            },
+                                            onOpenShizuku = {
+                                                markExternalLaunch()
+                                                if (!app.appHideManager.openShizukuApp()) {
+                                                    hideAppsStatusMessage = "Could not open Shizuku app."
+                                                }
+                                            },
+                                            onToggleAutoRehide = { enabled ->
+                                                scope.launch {
+                                                    app.prefsStore.update { it.copy(autoRehideHiddenApps = enabled) }
+                                                    if (enabled && prefs.temporarilyUnhiddenPackages.isNotEmpty() &&
+                                                        VaultPermissionChecker.check(this@MainActivity).hasUsageAccess
+                                                    ) {
+                                                        AppLockMonitorService.start(this@MainActivity)
+                                                    }
+                                                }
+                                            },
+                                            onHideApp = { pkg, label ->
+                                                scope.launch(Dispatchers.IO) {
+                                                    val res = app.appHideManager.setAppHidden(pkg, true)
+                                                    if (res.isSuccess) {
+                                                        db.hiddenAppDao().upsert(
+                                                            HiddenAppEntity(
+                                                                packageName = pkg,
+                                                                displayLabel = label,
+                                                                isHidden = true
+                                                            )
+                                                        )
+                                                        val updated = db.hiddenAppDao().getHiddenPackageNames().toSet()
+                                                        app.prefsStore.update { curr ->
+                                                            curr.copy(
+                                                                hiddenPackagesSnapshot = updated,
+                                                                temporarilyUnhiddenPackages = curr.temporarilyUnhiddenPackages - pkg
+                                                            )
+                                                        }
+                                                    }
+                                                    withContext(Dispatchers.Main) {
+                                                        hideAppsStatusMessage = res.fold(
+                                                            onSuccess = { "$label is now hidden from your launcher." },
+                                                            onFailure = { "Could not hide $label: ${it.message}" }
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            onUnhideApp = { pkg ->
+                                                scope.launch(Dispatchers.IO) {
+                                                    val res = app.appHideManager.setAppHidden(pkg, false)
+                                                    if (res.isSuccess) {
+                                                        db.hiddenAppDao().deleteByPackage(pkg)
+                                                        val updated = db.hiddenAppDao().getHiddenPackageNames().toSet()
+                                                        app.prefsStore.update { curr ->
+                                                            curr.copy(
+                                                                hiddenPackagesSnapshot = updated,
+                                                                temporarilyUnhiddenPackages = curr.temporarilyUnhiddenPackages - pkg
+                                                            )
+                                                        }
+                                                    }
+                                                    withContext(Dispatchers.Main) {
+                                                        hideAppsStatusMessage = res.fold(
+                                                            onSuccess = { "App restored to your home screen." },
+                                                            onFailure = { "Could not unhide app: ${it.message}" }
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            onOpenHiddenApp = { pkg ->
+                                                scope.launch(Dispatchers.IO) {
+                                                    val res = app.appHideManager.setAppHidden(pkg, false)
+                                                    if (res.isSuccess) {
+                                                        val now = System.currentTimeMillis()
+                                                        db.hiddenAppDao().setHiddenState(pkg, false)
+                                                        db.hiddenAppDao().updateLastOpened(pkg, now)
+                                                        app.prefsStore.update { curr ->
+                                                            curr.copy(
+                                                                temporarilyUnhiddenPackages = curr.temporarilyUnhiddenPackages + (pkg to now)
+                                                            )
+                                                        }
+                                                        val latest = app.prefsStore.prefsFlow.first()
+                                                        if (latest.autoRehideHiddenApps &&
+                                                            VaultPermissionChecker.check(this@MainActivity).hasUsageAccess
+                                                        ) {
+                                                            withContext(Dispatchers.Main) {
+                                                                AppLockMonitorService.start(this@MainActivity)
+                                                            }
+                                                        }
+                                                        val launched = app.appHideManager.launchApp(pkg)
+                                                        if (!launched) {
+                                                            app.rehidePackages(listOf(pkg))
+                                                            withContext(Dispatchers.Main) {
+                                                                hideAppsStatusMessage = "Could not launch app; it was re-hidden."
+                                                            }
+                                                        }
+                                                    } else {
+                                                        withContext(Dispatchers.Main) {
+                                                            hideAppsStatusMessage = "Could not open app: ${res.exceptionOrNull()?.message}"
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onRehideAllNow = {
+                                                scope.launch(Dispatchers.IO) {
+                                                    val toHide = hiddenApps.filter { !it.isHidden }.map { it.packageName }
+                                                    val count = app.rehidePackages(toHide)
+                                                    withContext(Dispatchers.Main) {
+                                                        hideAppsStatusMessage = "Re-hidden $count app(s)."
+                                                    }
+                                                }
+                                            }
+                                        )
+
+                                        2 -> AppLockScreen(
                                             appLockEnabled = prefs.appLockEnabled,
                                             relockPolicy = prefs.relockPolicy,
                                             lockedPackages = lockedPkgList.toSet(),
@@ -790,10 +936,10 @@ class MainActivity : AppCompatActivity() {
                                                     }
                                                 }
                                             },
-                                            onOpenPermissions = { selectedTab = 3 }
+                                            onOpenPermissions = { selectedTab = 4 }
                                         )
 
-                                        2 -> CallLockScreen(
+                                        3 -> CallLockScreen(
                                             callLockEnabled = prefs.callLockEnabled,
                                             permissionsState = permissionsState,
                                             onToggleCallLock = { enabled ->
@@ -809,7 +955,7 @@ class MainActivity : AppCompatActivity() {
                                             }
                                         )
 
-                                        3 -> SettingsScreen(
+                                        4 -> SettingsScreen(
                                             prefs = prefs,
                                             permissionsState = permissionsState,
                                             intruderLogs = if (isDecoy) emptyList() else intruderLogs,
@@ -1214,9 +1360,13 @@ class MainActivity : AppCompatActivity() {
                                                 }
                                             },
                                             onLockVaultNow = {
+                                                if (!isDecoy && prefs.autoRehideHiddenApps && prefs.temporarilyUnhiddenPackages.isNotEmpty()) {
+                                                    app.rehidePackagesAsync(prefs.temporarilyUnhiddenPackages.keys.toList())
+                                                }
                                                 app.lockVault()
                                                 activeSession = null
                                                 backupStatusMessage = null
+                                                hideAppsStatusMessage = null
                                             }
                                         )
                                     }
@@ -1339,6 +1489,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         suppressNextAutoLock = false
         permissionRefreshTick++
+        (application as VaultShieldApplication).appHideManager.refreshStatus()
     }
 
     override fun onStop() {
@@ -1350,6 +1501,11 @@ class MainActivity : AppCompatActivity() {
         if (!isChangingConfigurations) {
             (application as VaultShieldApplication).lockVault()
         }
+    }
+
+    override fun onDestroy() {
+        (application as VaultShieldApplication).appHideManager.unregisterListeners()
+        super.onDestroy()
     }
 
     companion object {

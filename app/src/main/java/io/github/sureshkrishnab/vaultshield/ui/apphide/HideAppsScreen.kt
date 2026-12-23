@@ -3,6 +3,7 @@ package io.github.sureshkrishnab.vaultshield.ui.apphide
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,20 +21,27 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -63,6 +71,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import io.github.sureshkrishnab.vaultshield.apphide.AppHideDecisionEngine
+import io.github.sureshkrishnab.vaultshield.apphide.AppHideSetupAdvisor
+import io.github.sureshkrishnab.vaultshield.apphide.HideSetupSnapshot
+import io.github.sureshkrishnab.vaultshield.apphide.SetupStepState
 import io.github.sureshkrishnab.vaultshield.apphide.ShizukuStatus
 import io.github.sureshkrishnab.vaultshield.data.local.HiddenAppEntity
 import io.github.sureshkrishnab.vaultshield.ui.applock.InstalledAppEntry
@@ -73,9 +84,11 @@ import kotlinx.coroutines.withContext
 private val hideAppIconCache = LruCache<String, ImageBitmap>(120)
 
 /**
- * Real-vault-only Shizuku App Hider screen (v1.2.0).
- * Genuinely disables/hides selected apps from the Android home screen & app drawer
- * via Shizuku (`pm disable-user --user 0`), preserving 100% of app data and logins.
+ * Real-vault-only App Hider screen (v1.3.0):
+ *  - Guided 1-tap 3-step setup wizard (Install → Start → Allow) with auto-checkmarks.
+ *  - Compact post-reboot restart card when Shizuku was already configured earlier.
+ *  - Built-in Android 15+ Private Space shortcut (zero extra app option).
+ *  - 1-tap Unhide All safety dialog + emergency ADB command copy.
  * Never shown in Decoy mode.
  */
 @Composable
@@ -84,21 +97,37 @@ fun HideAppsScreen(
     hiddenApps: List<HiddenAppEntity>,
     autoRehideEnabled: Boolean,
     statusMessage: String?,
+    wasPreviouslyReady: Boolean = false,
+    androidSdkInt: Int = Build.VERSION.SDK_INT,
     defaultLauncherPackage: String? = null,
     onRefreshShizuku: () -> Unit,
+    onInstallShizuku: () -> Unit = {},
+    onOpenDeveloperOptions: () -> Unit = {},
+    onOpenAboutPhone: () -> Unit = {},
+    onOpenSecuritySettings: () -> Unit = {},
     onRequestShizukuPermission: () -> Unit,
     onOpenShizuku: () -> Unit,
     onToggleAutoRehide: (Boolean) -> Unit,
     onHideApp: (packageName: String, displayLabel: String) -> Unit,
     onUnhideApp: (packageName: String) -> Unit,
     onOpenHiddenApp: (packageName: String) -> Unit,
-    onRehideAllNow: () -> Unit
+    onRehideAllNow: () -> Unit,
+    onUnhideAllNow: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf("") }
     var installedApps by remember { mutableStateOf<List<InstalledAppEntry>>(emptyList()) }
+    var showUnhideAllConfirm by remember { mutableStateOf(false) }
+
+    val setupSnapshot = remember(shizukuStatus, wasPreviouslyReady, androidSdkInt) {
+        AppHideSetupAdvisor.compute(
+            status = shizukuStatus,
+            wasPreviouslyReady = wasPreviouslyReady,
+            androidSdkInt = androidSdkInt
+        )
+    }
 
     val hiddenPackageSet = remember(hiddenApps) { hiddenApps.map { it.packageName }.toSet() }
     val unhiddenTempCount = remember(hiddenApps) { hiddenApps.count { !it.isHidden } }
@@ -141,7 +170,7 @@ fun HideAppsScreen(
         item {
             Text("Hide Apps in Vault", style = MaterialTheme.typography.headlineMedium)
             Text(
-                "${hiddenApps.size} hidden • Removes app icons from home screen & drawer via Shizuku (no root, 100% offline)",
+                "${hiddenApps.size} hidden • Removes icons from home screen & drawer (100% offline)",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -159,13 +188,35 @@ fun HideAppsScreen(
             }
         }
 
-        item {
-            ShizukuStatusCard(
-                status = shizukuStatus,
-                onRefresh = onRefreshShizuku,
-                onRequestPermission = onRequestShizukuPermission,
-                onOpenShizuku = onOpenShizuku
-            )
+        if (setupSnapshot.isReady) {
+            item {
+                ReadyStatusBar(onRefresh = onRefreshShizuku)
+            }
+        } else {
+            if (setupSnapshot.supportsNativePrivateSpace) {
+                item {
+                    NativePrivateSpaceCard(onOpenSecuritySettings = onOpenSecuritySettings)
+                }
+            }
+            item {
+                if (setupSnapshot.isPostRebootRestart) {
+                    PostRebootRestartCard(
+                        onRefresh = onRefreshShizuku,
+                        onOpenDeveloperOptions = onOpenDeveloperOptions,
+                        onOpenShizuku = onOpenShizuku
+                    )
+                } else {
+                    GuidedSetupWizardCard(
+                        snapshot = setupSnapshot,
+                        onRefresh = onRefreshShizuku,
+                        onInstallShizuku = onInstallShizuku,
+                        onOpenDeveloperOptions = onOpenDeveloperOptions,
+                        onOpenAboutPhone = onOpenAboutPhone,
+                        onOpenShizuku = onOpenShizuku,
+                        onRequestPermission = onRequestShizukuPermission
+                    )
+                }
+            }
         }
 
         item {
@@ -179,7 +230,7 @@ fun HideAppsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Auto re-hide on leave / screen off", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "When you open a hidden app from here, it hides again after you exit it or lock the screen.",
+                                "Opened hidden apps hide again when you exit them or lock the screen.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -189,12 +240,23 @@ fun HideAppsScreen(
                     if (unhiddenTempCount > 0) {
                         Button(
                             onClick = onRehideAllNow,
-                            enabled = shizukuStatus == ShizukuStatus.READY,
+                            enabled = setupSnapshot.isReady,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Default.VisibilityOff, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Re-hide $unhiddenTempCount Open App(s) Now")
+                        }
+                    }
+                    if (hiddenApps.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { showUnhideAllConfirm = true },
+                            enabled = setupSnapshot.isReady,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Unhide All (${hiddenApps.size}) Apps")
                         }
                     }
                 }
@@ -218,7 +280,11 @@ fun HideAppsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        "No apps hidden yet. Choose an app below to remove its icon from your home screen and open it only from inside this Calculator Vault.",
+                        if (setupSnapshot.isReady) {
+                            "No apps hidden yet. Tap Hide on any app below to remove its icon from your home screen."
+                        } else {
+                            "Finish the quick setup above, then tap Hide on any app below."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp)
@@ -229,7 +295,7 @@ fun HideAppsScreen(
             items(hiddenApps, key = { "hidden_${it.packageName}" }) { app ->
                 HiddenAppCard(
                     app = app,
-                    shizukuReady = shizukuStatus == ShizukuStatus.READY,
+                    shizukuReady = setupSnapshot.isReady,
                     onOpen = { onOpenHiddenApp(app.packageName) },
                     onUnhide = { onUnhideApp(app.packageName) },
                     onCopyRecovery = {
@@ -260,7 +326,7 @@ fun HideAppsScreen(
         items(availableToHide, key = { "avail_${it.packageName}" }) { entry ->
             HideCandidateRow(
                 entry = entry,
-                enabled = shizukuStatus == ShizukuStatus.READY,
+                enabled = setupSnapshot.isReady,
                 onHide = { onHideApp(entry.packageName, entry.label) }
             )
         }
@@ -272,12 +338,12 @@ fun HideAppsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Important Notes & Limits", fontWeight = FontWeight.SemiBold)
+                    Text("Good to Know", fontWeight = FontWeight.SemiBold)
                     Text(
-                        "• Data & logins are preserved — apps are disabled for your user profile, never uninstalled.\n" +
-                            "• On non-rooted phones, Android stops Shizuku after a reboot; restart Shizuku via Wireless Debugging to hide/open apps again.\n" +
+                        "• Data & logins stay safe — apps are disabled, never uninstalled.\n" +
+                            "• After a phone restart (non-rooted), tap Start in Shizuku once to resume.\n" +
                             "• Android Settings → Apps may still list disabled apps.\n" +
-                            "• Recovery without Shizuku: run adb shell pm enable --user 0 <package>",
+                            "• Emergency unhide without Shizuku: adb shell pm enable --user 0 <package>",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -285,71 +351,296 @@ fun HideAppsScreen(
             }
         }
     }
+
+    if (showUnhideAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showUnhideAllConfirm = false },
+            title = { Text("Unhide All Apps?") },
+            text = {
+                Text(
+                    "All ${hiddenApps.size} hidden app(s) will reappear on your home screen and app drawer with all their data intact.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showUnhideAllConfirm = false
+                    onUnhideAllNow()
+                }) { Text("Unhide All") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnhideAllConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 @Composable
-private fun ShizukuStatusCard(
-    status: ShizukuStatus,
-    onRefresh: () -> Unit,
-    onRequestPermission: () -> Unit,
-    onOpenShizuku: () -> Unit
-) {
-    val isReady = status == ShizukuStatus.READY
+private fun ReadyStatusBar(onRefresh: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Default.CheckCircle, contentDescription = "Ready", tint = Color(0xFF16A34A))
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("App Hiding Ready", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Shizuku connected • No root • 100% offline",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = onRefresh) {
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh status")
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativePrivateSpaceCard(onOpenSecuritySettings: () -> Unit) {
     Card(
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isReady) MaterialTheme.colorScheme.surface
-            else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
-        ),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "No-App Option (Android 15+)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Text(
+                "Your phone has built-in Private Space — hides real apps with zero extra downloads and survives restarts automatically.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            OutlinedButton(onClick = onOpenSecuritySettings, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Open Security & Private Space")
+            }
+        }
+    }
+}
+
+@Composable
+private fun PostRebootRestartCard(
+    onRefresh: () -> Unit,
+    onOpenDeveloperOptions: () -> Unit,
+    onOpenShizuku: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = if (isReady) Icons.Default.CheckCircle else Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = if (isReady) Color(0xFF16A34A) else MaterialTheme.colorScheme.error
-                )
-                Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = when (status) {
-                            ShizukuStatus.READY -> "Shizuku Connected"
-                            ShizukuStatus.NOT_INSTALLED -> "Shizuku Required"
-                            ShizukuStatus.NOT_RUNNING -> "Shizuku Is Stopped"
-                            ShizukuStatus.PERMISSION_REQUIRED -> "Shizuku Permission Needed"
-                        },
+                        "Quick Restart (After Reboot)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = when (status) {
-                            ShizukuStatus.READY -> "Ready to hide & open real apps offline with no root."
-                            ShizukuStatus.NOT_INSTALLED -> "Install Shizuku (shizuku.rikka.app), enable Wireless Debugging, and start it once."
-                            ShizukuStatus.NOT_RUNNING -> "Open Shizuku → Start via Wireless Debugging, then tap Refresh."
-                            ShizukuStatus.PERMISSION_REQUIRED -> "Tap Grant to allow VaultShield to hide & restore selected apps."
-                        },
+                        "Shizuku paused when your phone restarted. Turn on Wireless Debugging and tap Start in Shizuku (~10 sec).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(onClick = onRefresh) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh Shizuku status")
+                    Icon(Icons.Default.Refresh, contentDescription = "Check Shizuku status")
                 }
             }
-            when (status) {
-                ShizukuStatus.NOT_RUNNING -> {
-                    OutlinedButton(onClick = onOpenShizuku, modifier = Modifier.fillMaxWidth()) {
-                        Text("Open Shizuku")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = onOpenDeveloperOptions, modifier = Modifier.weight(1f)) {
+                    Text("Wireless Debug")
+                }
+                Button(onClick = onOpenShizuku, modifier = Modifier.weight(1f)) {
+                    Text("Open Shizuku")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuidedSetupWizardCard(
+    snapshot: HideSetupSnapshot,
+    onRefresh: () -> Unit,
+    onInstallShizuku: () -> Unit,
+    onOpenDeveloperOptions: () -> Unit,
+    onOpenAboutPhone: () -> Unit,
+    onOpenShizuku: () -> Unit,
+    onRequestPermission: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Easy 3-Step Setup (${snapshot.completedStepsCount}/3)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "One-time • ~1 minute • No root • Stays 100% offline",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh setup status")
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { snapshot.completedStepsCount / 3f },
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
+            )
+
+            // Step 1: Install Shizuku
+            SetupStepRow(
+                number = 1,
+                title = "Install Shizuku helper",
+                subtitle = if (snapshot.installStep == SetupStepState.COMPLETE) {
+                    "Installed on this phone"
+                } else {
+                    "Free open-source Android helper (no root needed)"
+                },
+                state = snapshot.installStep
+            ) {
+                if (snapshot.installStep == SetupStepState.CURRENT) {
+                    Button(onClick = onInstallShizuku, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Install Shizuku")
                     }
                 }
-                ShizukuStatus.PERMISSION_REQUIRED -> {
+            }
+
+            // Step 2: Start via Wireless Debugging
+            SetupStepRow(
+                number = 2,
+                title = "Start Shizuku once",
+                subtitle = if (snapshot.startStep == SetupStepState.COMPLETE) {
+                    "Running and connected"
+                } else {
+                    "Turn on Wireless Debugging, then tap Start in Shizuku"
+                },
+                state = snapshot.startStep
+            ) {
+                if (snapshot.startStep == SetupStepState.CURRENT) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = onOpenDeveloperOptions, modifier = Modifier.weight(1f)) {
+                                Text("Developer Opts")
+                            }
+                            Button(onClick = onOpenShizuku, modifier = Modifier.weight(1f)) {
+                                Text("Open Shizuku")
+                            }
+                        }
+                        TextButton(
+                            onClick = onOpenAboutPhone,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                        ) {
+                            Text(
+                                "No Developer Options? Open About Phone → tap Build Number 7×",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Step 3: Allow VaultShield
+            SetupStepRow(
+                number = 3,
+                title = "Allow VaultShield",
+                subtitle = if (snapshot.permissionStep == SetupStepState.COMPLETE) {
+                    "Permission granted"
+                } else {
+                    "One tap to let the calculator hide & open apps"
+                },
+                state = snapshot.permissionStep
+            ) {
+                if (snapshot.permissionStep == SetupStepState.CURRENT) {
                     Button(onClick = onRequestPermission, modifier = Modifier.fillMaxWidth()) {
-                        Text("Grant Shizuku Permission")
+                        Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Allow Hide Apps")
                     }
                 }
-                else -> Unit
             }
+        }
+    }
+}
+
+@Composable
+private fun SetupStepRow(
+    number: Int,
+    title: String,
+    subtitle: String,
+    state: SetupStepState,
+    actionContent: @Composable () -> Unit
+) {
+    val badgeBg = when (state) {
+        SetupStepState.COMPLETE -> Color(0xFF16A34A)
+        SetupStepState.CURRENT -> MaterialTheme.colorScheme.secondary
+        SetupStepState.PENDING -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val badgeFg = when (state) {
+        SetupStepState.COMPLETE, SetupStepState.CURRENT -> Color.White
+        SetupStepState.PENDING -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .background(badgeBg, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (state == SetupStepState.COMPLETE) {
+                Icon(Icons.Default.Check, contentDescription = "Step $number done", tint = badgeFg, modifier = Modifier.size(16.dp))
+            } else {
+                Text(number.toString(), color = badgeFg, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            }
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (state == SetupStepState.PENDING) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            actionContent()
         }
     }
 }

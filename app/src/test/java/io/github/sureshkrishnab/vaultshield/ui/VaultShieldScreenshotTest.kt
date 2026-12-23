@@ -409,4 +409,60 @@ class VaultShieldScreenshotTest {
         }
         composeRule.onRoot().captureRoboImage()
     }
+
+    @Test
+    fun hideAppsSetupWizard_screenshot() {
+        composeRule.setContent {
+            VaultShieldTheme(themeMode = ThemeMode.LIGHT) {
+                io.github.sureshkrishnab.vaultshield.ui.apphide.HideAppsScreen(
+                    shizukuStatus = io.github.sureshkrishnab.vaultshield.apphide.ShizukuStatus.NOT_RUNNING,
+                    hiddenApps = emptyList(),
+                    autoRehideEnabled = true,
+                    statusMessage = null,
+                    wasPreviouslyReady = false,
+                    androidSdkInt = 35,
+                    onRefreshShizuku = {},
+                    onRequestShizukuPermission = {},
+                    onOpenShizuku = {},
+                    onToggleAutoRehide = {},
+                    onHideApp = { _, _ -> },
+                    onUnhideApp = {},
+                    onOpenHiddenApp = {},
+                    onRehideAllNow = {}
+                )
+            }
+        }
+        composeRule.onRoot().captureRoboImage()
+    }
+
+    @Test
+    fun hideAppsPostReboot_screenshot() {
+        composeRule.setContent {
+            VaultShieldTheme(themeMode = ThemeMode.LIGHT) {
+                io.github.sureshkrishnab.vaultshield.ui.apphide.HideAppsScreen(
+                    shizukuStatus = io.github.sureshkrishnab.vaultshield.apphide.ShizukuStatus.NOT_RUNNING,
+                    hiddenApps = listOf(
+                        io.github.sureshkrishnab.vaultshield.data.local.HiddenAppEntity(
+                            packageName = "com.whatsapp",
+                            displayLabel = "WhatsApp",
+                            isHidden = true
+                        )
+                    ),
+                    autoRehideEnabled = true,
+                    statusMessage = null,
+                    wasPreviouslyReady = true,
+                    androidSdkInt = 34,
+                    onRefreshShizuku = {},
+                    onRequestShizukuPermission = {},
+                    onOpenShizuku = {},
+                    onToggleAutoRehide = {},
+                    onHideApp = { _, _ -> },
+                    onUnhideApp = {},
+                    onOpenHiddenApp = {},
+                    onRehideAllNow = {}
+                )
+            }
+        }
+        composeRule.onRoot().captureRoboImage()
+    }
 }

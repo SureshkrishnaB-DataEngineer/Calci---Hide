@@ -4,6 +4,18 @@ Chronological record of meaningful changes committed to this repository. Format 
 
 ---
 
+## [1.3.0] - 2026-12-23 (`versionCode = 5`, PR #5)
+### Added (`TASK-017`) — Guided Easy Setup for Real App Hiding
+- Added pure-Kotlin `AppHideSetupAdvisor` computing 3-step wizard states, post-reboot quick-restart detection, and Android 15+ Private Space availability.
+- Replaced text instructions in `HideAppsScreen` with a visual **Easy 3-Step Setup Wizard** (progress bar + auto-checkmarks): **1. Install Shizuku** (Play Store / official site), **2. Start Shizuku** (`Developer Options`, `About Phone`, `Open Shizuku`), **3. Allow VaultShield** (`Allow Hide Apps`).
+- Added `shizukuSetupCompletedOnce` in `EncryptedPrefsStore` so after a phone reboot users see a compact **Quick Restart (~10 sec)** card instead of the full setup wizard.
+- Added **No-App Option (Android 15+)** card linking directly to `Settings.ACTION_SECURITY_SETTINGS` (Private Space) on API 35+.
+- Added `markExternalLaunch()` on all setup shortcuts so users are never kicked back to the PIN screen mid-setup.
+- Added **1-tap Unhide All** button with confirmation dialog inside `HideAppsScreen`.
+- Added `AppHideSetupAdvisorTest` (4 unit tests) and Roborazzi screenshot tests (`hideAppsSetupWizard_screenshot`, `hideAppsPostReboot_screenshot`).
+- **Permissions unchanged:** zero `INTERNET`, `QUERY_ALL_PACKAGES`, or restricted permissions added.
+- **Verification:** **74/74 tests passed** (0 failures, 0 errors, 0 skipped), `lintDebug` **0 errors** (94 warnings), `lintVitalRelease` passed, signed APK (`42813db8…`, 18 MB) & AAB (`3daa1ea8…`, 14 MB) verified via `apksigner verify` and `jarsigner -verify`. Visually inspected `hideAppsSetupWizard_screenshot.png` and `hideAppsPostReboot_screenshot.png`.
+
 ## [1.2.0] - 2026-12-23 (`versionCode = 4`, PR #4)
 ### Added (`TASK-016`) — Shizuku-Based Real App Hiding Inside Calculator
 - Added `dev.rikka.shizuku:api:13.1.5` & `dev.rikka.shizuku:provider:13.1.5`, enabled AIDL (`aidl = true`), declared `rikka.shizuku.ShizukuProvider` & `<package android:name="moe.shizuku.privileged.api" />` in `<queries>`, and added R8 keep rules (`rikka.shizuku.**`, `moe.shizuku.**`, `IAppHideService`, `ShizukuAppHideUserService`).

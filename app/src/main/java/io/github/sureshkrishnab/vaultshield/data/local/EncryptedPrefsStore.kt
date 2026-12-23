@@ -130,6 +130,7 @@ data class VaultPrefsData(
     val hiddenPackagesSnapshot: Set<String> = emptySet(),
     val temporarilyUnhiddenPackages: Map<String, Long> = emptyMap(),
     val autoRehideHiddenApps: Boolean = true,
+    val shizukuSetupCompletedOnce: Boolean = false,
     val callLockEnabled: Boolean = false,
     val intruderSelfieEnabled: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,

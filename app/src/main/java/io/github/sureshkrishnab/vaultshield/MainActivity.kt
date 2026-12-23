@@ -1059,28 +1059,57 @@ class MainActivity : AppCompatActivity() {
                                             }
                                         )
 
-                                        1 -> HideAppsScreen(
-                                            shizukuStatus = shizukuStatus,
-                                            hiddenApps = hiddenApps,
-                                            autoRehideEnabled = prefs.autoRehideHiddenApps,
-                                            statusMessage = hideAppsStatusMessage,
-                                            defaultLauncherPackage = remember { app.appHideManager.getDefaultLauncherPackage() },
-                                            onRefreshShizuku = {
-                                                app.appHideManager.refreshStatus()
-                                                hideAppsStatusMessage = null
-                                            },
-                                            onRequestShizukuPermission = {
-                                                val requested = app.appHideManager.requestPermission()
-                                                if (!requested) {
-                                                    hideAppsStatusMessage = "Start Shizuku first, then tap Grant."
+                                        1 -> {
+                                            LaunchedEffect(shizukuStatus) {
+                                                if (shizukuStatus == io.github.sureshkrishnab.vaultshield.apphide.ShizukuStatus.READY &&
+                                                    !prefs.shizukuSetupCompletedOnce
+                                                ) {
+                                                    app.prefsStore.update { it.copy(shizukuSetupCompletedOnce = true) }
                                                 }
-                                            },
-                                            onOpenShizuku = {
-                                                markExternalLaunch()
-                                                if (!app.appHideManager.openShizukuApp()) {
-                                                    hideAppsStatusMessage = "Could not open Shizuku app."
-                                                }
-                                            },
+                                            }
+                                            HideAppsScreen(
+                                                shizukuStatus = shizukuStatus,
+                                                hiddenApps = hiddenApps,
+                                                autoRehideEnabled = prefs.autoRehideHiddenApps,
+                                                statusMessage = hideAppsStatusMessage,
+                                                wasPreviouslyReady = prefs.shizukuSetupCompletedOnce,
+                                                defaultLauncherPackage = remember { app.appHideManager.getDefaultLauncherPackage() },
+                                                onRefreshShizuku = {
+                                                    app.appHideManager.refreshStatus()
+                                                    hideAppsStatusMessage = null
+                                                },
+                                                onInstallShizuku = {
+                                                    markExternalLaunch()
+                                                    if (!app.appHideManager.openInstallShizuku()) {
+                                                        hideAppsStatusMessage = "Could not open Play Store or browser."
+                                                    }
+                                                },
+                                                onOpenDeveloperOptions = {
+                                                    markExternalLaunch()
+                                                    if (!app.appHideManager.openDeveloperOptions()) {
+                                                        hideAppsStatusMessage = "Tap About Phone → Build Number 7× to unlock Developer Options."
+                                                    }
+                                                },
+                                                onOpenAboutPhone = {
+                                                    markExternalLaunch()
+                                                    app.appHideManager.openAboutPhone()
+                                                },
+                                                onOpenSecuritySettings = {
+                                                    markExternalLaunch()
+                                                    app.appHideManager.openSecuritySettings()
+                                                },
+                                                onRequestShizukuPermission = {
+                                                    val requested = app.appHideManager.requestPermission()
+                                                    if (!requested) {
+                                                        hideAppsStatusMessage = "Start Shizuku first, then tap Allow Hide Apps."
+                                                    }
+                                                },
+                                                onOpenShizuku = {
+                                                    markExternalLaunch()
+                                                    if (!app.appHideManager.openShizukuApp()) {
+                                                        hideAppsStatusMessage = "Could not open Shizuku app."
+                                                    }
+                                                },
                                             onToggleAutoRehide = { enabled ->
                                                 scope.launch {
                                                     app.prefsStore.update { it.copy(autoRehideHiddenApps = enabled) }
@@ -1181,8 +1210,34 @@ class MainActivity : AppCompatActivity() {
                                                         hideAppsStatusMessage = "Re-hidden $count app(s)."
                                                     }
                                                 }
+                                            },
+                                            onUnhideAllNow = {
+                                                scope.launch(Dispatchers.IO) {
+                                                    var restored = 0
+                                                    for (h in hiddenApps) {
+                                                        if (app.appHideManager.setAppHidden(h.packageName, false).isSuccess) {
+                                                            db.hiddenAppDao().deleteByPackage(h.packageName)
+                                                            restored++
+                                                        }
+                                                    }
+                                                    val remaining = db.hiddenAppDao().getHiddenPackageNames().toSet()
+                                                    val remainingOpen = hiddenApps
+                                                        .filter { it.packageName in remaining && !it.isHidden }
+                                                        .map { it.packageName }
+                                                        .toSet()
+                                                    app.prefsStore.update { curr ->
+                                                        curr.copy(
+                                                            hiddenPackagesSnapshot = remaining,
+                                                            temporarilyUnhiddenPackages = curr.temporarilyUnhiddenPackages.filterKeys { it in remainingOpen }
+                                                        )
+                                                    }
+                                                    withContext(Dispatchers.Main) {
+                                                        hideAppsStatusMessage = "Restored $restored app(s) to your home screen."
+                                                    }
+                                                }
                                             }
-                                        )
+                                            )
+                                        }
 
                                         2 -> AppLockScreen(
                                             appLockEnabled = prefs.appLockEnabled,

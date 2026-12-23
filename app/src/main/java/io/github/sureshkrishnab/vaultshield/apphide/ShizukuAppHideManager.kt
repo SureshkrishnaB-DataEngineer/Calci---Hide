@@ -148,6 +148,51 @@ class ShizukuAppHideManager(context: Context) {
         }.getOrDefault(false)
     }
 
+    /** Opens Play Store listing for Shizuku, falling back to the official download page (zero INTERNET permission needed). */
+    fun openInstallShizuku(): Boolean {
+        val marketIntent = Intent(
+            Intent.ACTION_VIEW,
+            android.net.Uri.parse("market://details?id=${AppHideDecisionEngine.SHIZUKU_PACKAGE}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { appContext.startActivity(marketIntent) }.isSuccess) return true
+
+        val webIntent = Intent(
+            Intent.ACTION_VIEW,
+            android.net.Uri.parse("https://shizuku.rikka.app/download/")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            appContext.startActivity(webIntent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun openDeveloperOptions(): Boolean {
+        val devIntent = Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            appContext.startActivity(devIntent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun openAboutPhone(): Boolean {
+        val infoIntent = Intent(android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            appContext.startActivity(infoIntent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun openSecuritySettings(): Boolean {
+        val secIntent = Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            appContext.startActivity(secIntent)
+            true
+        }.getOrDefault(false)
+    }
+
     fun getDefaultLauncherPackage(): String? {
         val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         return runCatching {

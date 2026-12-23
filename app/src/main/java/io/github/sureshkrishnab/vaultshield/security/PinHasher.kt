@@ -7,12 +7,18 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
 /**
- * Pure Kotlin PIN/Pattern/Recovery-Key hashing and lockout policy engine.
- * Zero Android UI imports so it can be thoroughly tested on JVM.
+ * Pure Kotlin PIN/Pattern/Recovery-Key hashing, KDF stretching (OWASP 600k PBKDF2-HMAC-SHA256),
+ * and lockout policy engine. Zero Android UI imports.
  */
 object PinHasher {
     const val ALGORITHM = "PBKDF2WithHmacSHA256"
-    const val ITERATIONS = 210_000
+    const val ITERATIONS = 600_000
+    const val BACKUP_ITERATIONS = 600_000
+    const val MIN_BACKUP_ITERATIONS = 600_000
+    const val MAX_BACKUP_ITERATIONS = 5_000_000
+    const val MIN_BACKUP_PASSPHRASE_LENGTH = 12
+    const val MIN_PIN_LENGTH = 6
+    const val MAX_PIN_LENGTH = 12
     const val SALT_BYTES = 16
     const val KEY_LENGTH_BITS = 256
     const val MAX_ATTEMPTS_BEFORE_LOCKOUT = 5
@@ -73,7 +79,7 @@ object PinHasher {
     }
 
     /**
-     * Generates a 16-character offline recovery key formatted as XXXX-XXXX-XXXX-XXXX.
+     * Generates a 16-character offline recovery key formatted as XXXX-XXXX-XXXX-XXXX (~80 bits).
      */
     fun generateRecoveryKey(random: SecureRandom = SecureRandom()): String {
         val sb = StringBuilder(RECOVERY_KEY_LENGTH + 3)
@@ -107,8 +113,15 @@ object PinHasher {
             failedAttempts % INTRUDER_CAPTURE_THRESHOLD == 0
     }
 
+    /**
+     * Enforces 6–12 numeric digits for PINs (S6 hardening).
+     */
     fun isValidPin(pin: String): Boolean {
-        return pin.length in 4..12 && pin.all { it.isDigit() }
+        return pin.length in MIN_PIN_LENGTH..MAX_PIN_LENGTH && pin.all { it.isDigit() }
+    }
+
+    fun isValidBackupPassphrase(passphrase: String): Boolean {
+        return passphrase.length >= MIN_BACKUP_PASSPHRASE_LENGTH
     }
 
     fun deriveKey(chars: CharArray, salt: ByteArray, iterations: Int = ITERATIONS): ByteArray {
@@ -117,6 +130,15 @@ object PinHasher {
             SecretKeyFactory.getInstance(ALGORITHM).generateSecret(spec).encoded
         } finally {
             spec.clearPassword()
+        }
+    }
+
+    fun deriveKeyFromString(secret: String, salt: ByteArray, iterations: Int = ITERATIONS): ByteArray {
+        val chars = secret.toCharArray()
+        return try {
+            deriveKey(chars, salt, iterations)
+        } finally {
+            chars.fill('\u0000')
         }
     }
 }

@@ -292,4 +292,56 @@ class VaultShieldScreenshotTest {
         }
         composeRule.onRoot().captureRoboImage()
     }
+
+    @Test
+    fun corruptedPrefsRecovery_screenshot() {
+        composeRule.setContent {
+            VaultShieldTheme(themeMode = ThemeMode.LIGHT) {
+                io.github.sureshkrishnab.vaultshield.ui.settings.CorruptedPrefsRecoveryScreen(
+                    reason = "Unable to decrypt vault_prefs.pb",
+                    hasShadowKeys = true,
+                    onRecoverFromShadow = {},
+                    onConfirmReset = {}
+                )
+            }
+        }
+        composeRule.onRoot().captureRoboImage()
+    }
+
+    @Test
+    fun settingsDecoyMode_screenshot() {
+        composeRule.setContent {
+            VaultShieldTheme(themeMode = ThemeMode.LIGHT) {
+                io.github.sureshkrishnab.vaultshield.ui.settings.SettingsScreen(
+                    prefs = io.github.sureshkrishnab.vaultshield.data.local.VaultPrefsData(
+                        isSetupComplete = true
+                    ),
+                    permissionsState = VaultPermissionsState(
+                        hasUsageAccess = true,
+                        hasOverlayPermission = true,
+                        hasPhoneStatePermission = true,
+                        hasNotificationPermission = true,
+                        hasCameraPermission = true,
+                        isBatteryUnrestricted = true
+                    ),
+                    intruderLogs = emptyList(),
+                    backupStatusMessage = null,
+                    vaultMode = io.github.sureshkrishnab.vaultshield.security.VaultMode.DECOY,
+                    imageLoader = null,
+                    onSelectDisguiseAlias = {},
+                    onSelectThemeMode = {},
+                    onToggleBiometric = {},
+                    onToggleIntruderSelfie = {},
+                    onSetDecoyPin = {},
+                    onSetPattern = {},
+                    onClearIntruderLogs = {},
+                    onExportBackup = { _, _ -> },
+                    onImportBackup = { _, _ -> },
+                    onRequestPermissionsAction = {},
+                    onLockVaultNow = {}
+                )
+            }
+        }
+        composeRule.onRoot().captureRoboImage()
+    }
 }

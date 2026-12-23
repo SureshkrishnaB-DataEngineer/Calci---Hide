@@ -28,18 +28,20 @@ object CalculatorEngine {
      */
     fun extractCandidatePin(expression: String): String? {
         val trimmed = expression.trim()
-        if (trimmed.length in 4..12 && trimmed.all { it.isDigit() }) {
+        if (trimmed.length in io.github.sureshkrishnab.vaultshield.security.PinHasher.MIN_PIN_LENGTH..io.github.sureshkrishnab.vaultshield.security.PinHasher.MAX_PIN_LENGTH &&
+            trimmed.all { it.isDigit() }
+        ) {
             return trimmed
         }
         return null
     }
 
-    fun evaluate(rawExpression: String): EvalResult {
+    fun evaluate(rawExpression: String, useRadians: Boolean = false): EvalResult {
         val normalized = normalize(rawExpression)
         if (normalized.isBlank()) return EvalResult.Value("0", 0.0)
 
         return try {
-            val parser = Parser(normalized)
+            val parser = Parser(normalized, useRadians)
             val result = parser.parseExpression()
             parser.skipWhitespace()
             if (!parser.isAtEnd()) {
@@ -96,7 +98,10 @@ object CalculatorEngine {
         return sb.toString()
     }
 
-    private class Parser(private val input: String) {
+    private class Parser(
+        private val input: String,
+        private val useRadians: Boolean
+    ) {
         private var pos = 0
 
         fun isAtEnd(): Boolean = pos >= input.length
@@ -205,9 +210,9 @@ object CalculatorEngine {
                     when (ident) {
                         "e" -> kotlin.math.E
                         "pi" -> PI
-                        "sin" -> sin(Math.toRadians(parseFunctionArg()))
-                        "cos" -> cos(Math.toRadians(parseFunctionArg()))
-                        "tan" -> tan(Math.toRadians(parseFunctionArg()))
+                        "sin" -> sin(if (useRadians) parseFunctionArg() else Math.toRadians(parseFunctionArg()))
+                        "cos" -> cos(if (useRadians) parseFunctionArg() else Math.toRadians(parseFunctionArg()))
+                        "tan" -> tan(if (useRadians) parseFunctionArg() else Math.toRadians(parseFunctionArg()))
                         "ln" -> {
                             val arg = parseFunctionArg()
                             if (arg <= 0.0) throw ArithmeticException("Invalid logarithm")

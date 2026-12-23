@@ -13,30 +13,34 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.Executors
 
 /**
  * Optional headless front-camera snapshot captured after repeated failed PIN attempts.
- * Bytes are encrypted directly into filesDir/vault_blobs/<uuid>.enc with zero plaintext disk writes.
+ * When locked, bytes are encrypted with a fresh per-file key sealed to the Real vault's
+ * Tink ECIES hybrid public key (S1) — zero plaintext hits disk and no vault key is needed.
  */
 class IntruderCameraCapture(
     private val context: Context,
-    private val streamCipher: VaultStreamCipher,
     private val blobsDir: File
 ) {
     private val executor = Executors.newSingleThreadExecutor()
 
     fun captureEncryptedSelfie(
         lifecycleOwner: LifecycleOwner,
-        onResult: (blobFileName: String?) -> Unit
+        targetBlobsDir: File = blobsDir,
+        streamCipher: VaultStreamCipher? = null,
+        hybridPublicKeysetJson: String? = null,
+        onResult: (blobFileName: String?, sealedDekBase64: String?) -> Unit
     ) {
         val hasCameraPermission = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
-        if (!hasCameraPermission) {
-            onResult(null)
+        if (!hasCameraPermission || (streamCipher == null && hybridPublicKeysetJson.isNullOrBlank())) {
+            onResult(null, null)
             return
         }
 
@@ -46,7 +50,7 @@ class IntruderCameraCapture(
                 runCatching {
                     val cameraProvider = providerFuture.get()
                     if (!cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) {
-                        onResult(null)
+                        onResult(null, null)
                         return@addListener
                     }
 
@@ -65,34 +69,52 @@ class IntruderCameraCapture(
                         executor,
                         object : ImageCapture.OnImageCapturedCallback() {
                             override fun onCaptureSuccess(image: ImageProxy) {
-                                val blobName = try {
+                                var blobName: String? = null
+                                var sealedDek: String? = null
+                                try {
+                                    targetBlobsDir.mkdirs()
                                     val bytes = imageProxyToBytes(image)
                                     val id = "intruder_${UUID.randomUUID()}.enc"
-                                    val dest = File(blobsDir, id)
-                                    streamCipher.encryptBytes(bytes, dest, id)
+                                    val dest = File(targetBlobsDir, id)
+                                    if (streamCipher != null) {
+                                        streamCipher.encryptBytes(bytes, dest, id)
+                                    } else {
+                                        val fileKey = VaultKeyEnvelope.generateRandomKey()
+                                        try {
+                                            VaultStreamCipher.fromRawKey(fileKey).encryptBytes(bytes, dest, id)
+                                            sealedDek = VaultKeyEnvelope.sealWithPublicKey(
+                                                hybridPublicKeysetJson!!,
+                                                fileKey,
+                                                id.toByteArray(StandardCharsets.UTF_8)
+                                            )
+                                        } finally {
+                                            fileKey.fill(0)
+                                        }
+                                    }
                                     bytes.fill(0)
-                                    id
+                                    blobName = id
                                 } catch (_: Throwable) {
-                                    null
+                                    blobName = null
+                                    sealedDek = null
                                 } finally {
                                     image.close()
                                     ContextCompat.getMainExecutor(context).execute {
                                         runCatching { cameraProvider.unbindAll() }
                                     }
                                 }
-                                onResult(blobName)
+                                onResult(blobName, sealedDek)
                             }
 
                             override fun onError(exception: ImageCaptureException) {
                                 ContextCompat.getMainExecutor(context).execute {
                                     runCatching { cameraProvider.unbindAll() }
                                 }
-                                onResult(null)
+                                onResult(null, null)
                             }
                         }
                     )
                 }.onFailure {
-                    onResult(null)
+                    onResult(null, null)
                 }
             },
             ContextCompat.getMainExecutor(context)

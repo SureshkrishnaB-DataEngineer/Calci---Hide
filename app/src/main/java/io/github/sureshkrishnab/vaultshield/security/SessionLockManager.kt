@@ -11,39 +11,48 @@ enum class VaultMode {
 }
 
 /**
- * Tracks the active vault session and holds the decrypted SQLCipher passphrase strictly
- * in volatile memory while unlocked. Zeroizes (`fill(0)`) immediately on lock/background.
+ * Tracks the active vault session and holds decrypted SQLCipher DB passphrase,
+ * per-vault media key, and Real-only hybrid private key strictly in RAM while unlocked.
+ * Zeroizes (`fill(0)`) immediately on lock/background.
  */
 class SessionLockManager {
     private val _vaultMode = MutableStateFlow(VaultMode.LOCKED)
     val vaultMode: StateFlow<VaultMode> = _vaultMode.asStateFlow()
 
     @Volatile
-    private var activePassphrase: ByteArray? = null
+    private var activeKeys: UnlockedVaultKeys? = null
 
     @Synchronized
-    fun unlock(mode: VaultMode, dbPassphrase: ByteArray) {
+    fun unlock(mode: VaultMode, keys: UnlockedVaultKeys) {
         require(mode != VaultMode.LOCKED) { "Cannot unlock into LOCKED mode" }
-        zeroizeCurrentPassphrase()
-        activePassphrase = dbPassphrase.copyOf()
+        zeroizeCurrentKeys()
+        activeKeys = UnlockedVaultKeys(
+            dbPassphrase = keys.dbPassphrase.copyOf(),
+            mediaMasterKey = keys.mediaMasterKey.copyOf(),
+            hybridPrivateKeysetJson = keys.hybridPrivateKeysetJson
+        )
         _vaultMode.value = mode
     }
 
     @Synchronized
-    fun getActivePassphraseCopy(): ByteArray? {
-        return activePassphrase?.copyOf()
-    }
+    fun getActivePassphraseCopy(): ByteArray? = activeKeys?.dbPassphrase?.copyOf()
+
+    @Synchronized
+    fun getActiveMediaKeyCopy(): ByteArray? = activeKeys?.mediaMasterKey?.copyOf()
+
+    @Synchronized
+    fun getActiveHybridPrivateKeyset(): String? = activeKeys?.hybridPrivateKeysetJson
 
     @Synchronized
     fun lock() {
-        zeroizeCurrentPassphrase()
+        zeroizeCurrentKeys()
         _vaultMode.value = VaultMode.LOCKED
     }
 
     @Synchronized
-    private fun zeroizeCurrentPassphrase() {
-        activePassphrase?.fill(0)
-        activePassphrase = null
+    private fun zeroizeCurrentKeys() {
+        activeKeys?.zeroize()
+        activeKeys = null
     }
 
     val isUnlocked: Boolean

@@ -19,18 +19,21 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.biometric.BiometricManager
 import io.github.sureshkrishnab.vaultshield.VaultShieldApplication
+import io.github.sureshkrishnab.vaultshield.security.LockoutClock
 import io.github.sureshkrishnab.vaultshield.security.PinHasher
+import io.github.sureshkrishnab.vaultshield.security.VaultKeyEnvelope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
+import java.util.Base64
 
 /**
  * Manages the full-screen TYPE_APPLICATION_OVERLAY lock screen shown during RINGING state.
- * Hides caller ID and native Answer controls until a valid PIN or biometric unlock completes;
- * auto-dismisses on IDLE / OFFHOOK so no call is ever stuck behind an overlay.
+ * Enforces S1 PIN-bound unwrap verification, S6 monotonic lockout, S7 biometric CryptoObject
+ * trampoline, and immediate auto-dismiss on IDLE / OFFHOOK.
  */
 object CallLockOverlayManager {
 
@@ -182,33 +185,83 @@ object CallLockOverlayManager {
                         }
                         "OK" -> {
                             val candidate = enteredPin.toString()
-                            if (candidate.length < 4) {
-                                updateDots("Min 4 digits")
+                            if (candidate.length < PinHasher.MIN_PIN_LENGTH) {
+                                updateDots("Min ${PinHasher.MIN_PIN_LENGTH} digits")
                                 return@setOnClickListener
                             }
                             val app = context.applicationContext as? VaultShieldApplication ?: return@setOnClickListener
                             CoroutineScope(Dispatchers.Main).launch {
                                 val prefs = app.prefsStore.prefsFlow.first()
+                                val rem = LockoutClock.remainingMillis(
+                                    lockoutDurationMs = prefs.lockoutDurationMs,
+                                    lockoutStartedElapsedMs = prefs.lockoutStartedElapsedMs,
+                                    lockoutBootCount = prefs.lockoutBootCount,
+                                    nowElapsedMs = LockoutClock.currentElapsedMs(),
+                                    nowBootCount = LockoutClock.currentBootCount(context)
+                                )
+                                if (rem > 0L) {
+                                    enteredPin.clear()
+                                    updateDots("Locked out (${(rem / 1000L).coerceAtLeast(1L)}s)")
+                                    return@launch
+                                }
+
                                 val valid = withContext(Dispatchers.Default) {
-                                    PinHasher.verifySecret(
+                                    val saltBytes = runCatching {
+                                        Base64.getDecoder().decode(prefs.vaultPinSaltBase64)
+                                    }.getOrNull() ?: return@withContext false
+                                    val derived = PinHasher.deriveKeyFromString(
                                         candidate,
-                                        PinHasher.PinHashRecord(
-                                            prefs.primaryPinHash,
-                                            prefs.primaryPinSalt,
-                                            prefs.primaryPinIterations
-                                        )
+                                        saltBytes,
+                                        prefs.vaultPinIterations.coerceAtLeast(1)
                                     )
+                                    try {
+                                        val unwrapped = VaultKeyEnvelope.unwrapBundle(
+                                            envelopeBase64 = prefs.realVaultEnvelopeBase64,
+                                            pinDerivedKey = derived,
+                                            aadLabel = "vault_real_bundle_v2",
+                                            keystoreAead = app.keyHierarchyManager.getVaultWrapAead()
+                                        )
+                                        val ok = unwrapped != null
+                                        unwrapped?.zeroize()
+                                        ok
+                                    } finally {
+                                        derived.fill(0)
+                                    }
                                 }
                                 if (valid) {
+                                    app.prefsStore.update {
+                                        it.copy(
+                                            failedAttempts = 0,
+                                            lockoutDurationMs = 0L,
+                                            lockoutStartedElapsedMs = 0L,
+                                            lockoutBootCount = 0
+                                        )
+                                    }
                                     dismissOverlay(context)
                                 } else {
                                     enteredPin.clear()
-                                    updateDots("Wrong PIN")
+                                    val nextFails = prefs.failedAttempts + 1
+                                    val lockoutMs = PinHasher.calculateLockoutDurationMillis(nextFails)
+                                    val lockoutState = LockoutClock.createLockout(
+                                        durationMs = lockoutMs,
+                                        bootCount = LockoutClock.currentBootCount(context)
+                                    )
+                                    app.prefsStore.update {
+                                        it.copy(
+                                            failedAttempts = nextFails,
+                                            lockoutDurationMs = lockoutState.lockoutRemainingDurationMs,
+                                            lockoutStartedElapsedMs = lockoutState.lockoutStartedElapsedMs,
+                                            lockoutBootCount = lockoutState.lockoutBootCount
+                                        )
+                                    }
+                                    updateDots(
+                                        if (lockoutMs > 0L) "Locked (${lockoutMs / 1000L}s)" else "Wrong PIN"
+                                    )
                                 }
                             }
                         }
                         else -> {
-                            if (enteredPin.length < 12) {
+                            if (enteredPin.length < PinHasher.MAX_PIN_LENGTH) {
                                 enteredPin.append(label)
                                 updateDots()
                             }
@@ -225,7 +278,6 @@ object CallLockOverlayManager {
         }
         root.addView(keypad)
 
-        // Optional Biometric unlock button launching translucent BiometricPrompt trampoline
         val biometricReady = BiometricManager.from(context)
             .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
             BiometricManager.BIOMETRIC_SUCCESS

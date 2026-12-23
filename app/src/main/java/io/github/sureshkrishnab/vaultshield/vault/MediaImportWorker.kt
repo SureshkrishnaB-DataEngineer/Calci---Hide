@@ -1,24 +1,36 @@
 package io.github.sureshkrishnab.vaultshield.vault
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import io.github.sureshkrishnab.vaultshield.R
 import io.github.sureshkrishnab.vaultshield.VaultShieldApplication
 import io.github.sureshkrishnab.vaultshield.data.local.PendingVaultItemImport
-import io.github.sureshkrishnab.vaultshield.data.local.VaultItemEntity
+import io.github.sureshkrishnab.vaultshield.security.VaultKeyEnvelope
 import io.github.sureshkrishnab.vaultshield.security.VaultMode
+import io.github.sureshkrishnab.vaultshield.security.VaultStreamCipher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.util.UUID
 
 /**
- * Crash-safe WorkManager worker that streams selected Photo Picker / SAF URIs through
- * Tink StreamingAead (`AES256_GCM_HKDF_4KB`). If the vault is currently unlocked in REAL mode,
- * metadata is inserted directly into SQLCipher; otherwise it is queued inside encrypted
- * `vault_prefs.pb` and flushed automatically on next REAL vault unlock.
+ * Crash-safe WorkManager worker for background SAF imports (S1/U4):
+ *  - When unlocked in REAL mode: encrypts directly with the Real vault's media key and inserts into DB.
+ *  - When locked: generates a per-file random 32-byte DEK, encrypts with Tink AesGcmHkdfStreaming,
+ *    seals the DEK to the Real vault's ECIES hybrid public key, and queues metadata in `vault_prefs.pb`.
+ *  - Emits a discreet completion notification and retries up to 3 times on transient I/O errors.
  */
 class MediaImportWorker(
     appContext: Context,
@@ -31,69 +43,130 @@ class MediaImportWorker(
         val folderId = inputData.getLong(KEY_FOLDER_ID, -1L).takeIf { it >= 0L }
         if (uriStrings.isEmpty()) return@withContext Result.success()
 
+        val activeSession = app.activeSessionOrNull()?.takeIf { it.mode == VaultMode.REAL }
+        val prefs = app.prefsStore.prefsFlow.first()
         var importedCount = 0
+        var failedCount = 0
+
         for (rawUri in uriStrings) {
             val uri = runCatching { Uri.parse(rawUri) }.getOrNull() ?: continue
-            val outcome = runCatching {
-                val activeDb = app.activeDatabaseOrNull()
-                if (activeDb != null && app.sessionLockManager.vaultMode.value == VaultMode.REAL) {
-                    app.mediaImportManager.importUri(uri, activeDb.vaultItemDao(), folderId)
+            try {
+                if (activeSession != null) {
+                    activeSession.mediaImportManager.importUri(uri, activeSession.database.vaultItemDao(), folderId)
+                    importedCount++
                 } else {
-                    // Encrypt blob directly with zero plaintext temp files and queue metadata securely
-                    val tempItem = encryptOnly(app, uri, folderId) ?: return@runCatching null
-                    app.prefsStore.update { prefs ->
-                        prefs.copy(pendingImports = prefs.pendingImports + tempItem)
+                    val pubKeyJson = prefs.hybridPublicKeysetJson
+                    if (pubKeyJson.isBlank()) {
+                        failedCount++
+                        continue
                     }
-                    tempItem
+                    val pending = encryptWithHybridPublicKey(app, uri, folderId, pubKeyJson)
+                    if (pending != null) {
+                        app.prefsStore.update { curr ->
+                            curr.copy(pendingImports = curr.pendingImports + pending)
+                        }
+                        importedCount++
+                    } else {
+                        failedCount++
+                    }
                 }
-            }.getOrNull()
-            if (outcome != null) importedCount++
+            } catch (_: IOException) {
+                if (runAttemptCount < MAX_RETRIES) return@withContext Result.retry()
+                failedCount++
+            } catch (_: Throwable) {
+                failedCount++
+            }
         }
 
-        Result.success(workDataOf(KEY_IMPORTED_COUNT to importedCount))
+        postStatusNotification(importedCount, failedCount)
+        Result.success(
+            workDataOf(
+                KEY_IMPORTED_COUNT to importedCount,
+                KEY_FAILED_COUNT to failedCount
+            )
+        )
     }
 
-    private suspend fun encryptOnly(
+    private fun encryptWithHybridPublicKey(
         app: VaultShieldApplication,
         uri: Uri,
-        folderId: Long?
+        folderId: Long?,
+        publicKeysetJson: String
     ): PendingVaultItemImport? {
-        var captured: VaultItemEntity? = null
-        val holderDao = object : io.github.sureshkrishnab.vaultshield.data.local.VaultItemDao {
-            override fun observeActiveItems() = throw UnsupportedOperationException()
-            override fun observeActiveByType(mediaType: String) = throw UnsupportedOperationException()
-            override fun observeByFolder(folderId: Long) = throw UnsupportedOperationException()
-            override fun observeTrashedItems() = throw UnsupportedOperationException()
-            override suspend fun getExpiredTrashedItems(cutoffMillis: Long) = emptyList<VaultItemEntity>()
-            override suspend fun getAll() = emptyList<VaultItemEntity>()
-            override suspend fun getById(id: Long) = null
-            override suspend fun insert(item: VaultItemEntity): Long {
-                captured = item
-                return 0L
+        val resolver = app.contentResolver
+        val mimeType = resolver.getType(uri) ?: "application/octet-stream"
+        val displayName = runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
             }
-            override suspend fun setTrashedAt(id: Long, trashedAtMillis: Long?) = Unit
-            override suspend fun moveToFolder(id: Long, folderId: Long?) = Unit
-            override suspend fun deleteById(id: Long) = Unit
+        }.getOrNull() ?: "vault_item_${System.currentTimeMillis()}"
+        val mediaType = MediaImportManager.classifyMediaType(mimeType)
+        val blobFileName = "${UUID.randomUUID()}.enc"
+        val blobFile = File(app.realBlobsDir, blobFileName)
+
+        val fileKey = VaultKeyEnvelope.generateRandomKey()
+        return try {
+            val cipher = VaultStreamCipher.fromRawKey(fileKey)
+            val size = resolver.openInputStream(uri)?.use { input ->
+                cipher.encryptStream(input, blobFile, blobFileName)
+            } ?: return null
+            val sealedDek = VaultKeyEnvelope.sealWithPublicKey(
+                publicKeysetJson,
+                fileKey,
+                blobFileName.toByteArray(StandardCharsets.UTF_8)
+            )
+            PendingVaultItemImport(
+                folderId = folderId,
+                mediaType = mediaType,
+                originalName = displayName,
+                mimeType = mimeType,
+                blobFileName = blobFileName,
+                thumbFileName = null,
+                sizeBytes = size,
+                durationMillis = 0L,
+                sealedFileDekBase64 = sealedDek
+            )
+        } catch (t: Throwable) {
+            runCatching { blobFile.delete() }
+            throw t
+        } finally {
+            fileKey.fill(0)
         }
-        app.mediaImportManager.importUri(uri, holderDao, folderId)
-        val item = captured ?: return null
-        return PendingVaultItemImport(
-            folderId = item.folderId,
-            mediaType = item.mediaType,
-            originalName = item.originalName,
-            mimeType = item.mimeType,
-            blobFileName = item.blobFileName,
-            thumbFileName = item.thumbFileName,
-            sizeBytes = item.sizeBytes,
-            durationMillis = item.durationMillis,
-            addedAtMillis = item.addedAtMillis
-        )
+    }
+
+    private fun postStatusNotification(imported: Int, failed: Int) {
+        runCatching {
+            val manager = applicationContext.getSystemService(NotificationManager::class.java) ?: return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Background Tasks",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            manager.createNotificationChannel(channel)
+            val text = if (failed == 0) {
+                "Finished encrypting $imported item(s)."
+            } else {
+                "Encrypted $imported item(s); $failed failed."
+            }
+            val notif = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_shield_notification)
+                .setContentTitle("Vault import complete")
+                .setContentText(text)
+                .setAutoCancel(true)
+                .setSilent(true)
+                .build()
+            manager.notify(NOTIFICATION_ID, notif)
+        }
     }
 
     companion object {
         const val KEY_URIS = "key_uris"
         const val KEY_FOLDER_ID = "key_folder_id"
         const val KEY_IMPORTED_COUNT = "key_imported_count"
+        const val KEY_FAILED_COUNT = "key_failed_count"
+        private const val MAX_RETRIES = 3
+        private const val CHANNEL_ID = "vaultshield_import"
+        private const val NOTIFICATION_ID = 4102
 
         fun enqueue(context: Context, uris: List<Uri>, folderId: Long?) {
             if (uris.isEmpty()) return

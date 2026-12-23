@@ -1,0 +1,2 @@
+cc27fb4fda04927e4f0d6faeab2c90fc40c06d62afbe275bfc67a054ce113ac0  VaultShield-v1.0.0-release.apk
+b2cd017a84ea721a4db19c1ca159717776a3f553c3f53b56c41d241193752b13  VaultShield-v1.0.0-release.aab

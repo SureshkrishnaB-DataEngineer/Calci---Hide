@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VaultShield</string>
+    <string name="alias_calculator">Calculator</string>
+    <string name="alias_notes">Notes</string>
+    <string name="alias_weather">Weather</string>
+    <string name="notification_channel_protection">App Protection</string>
+    <string name="notification_protection_title">VaultShield protection active</string>
+    <string name="notification_protection_text">Guarding your locked apps while the screen is on.</string>
+</resources>

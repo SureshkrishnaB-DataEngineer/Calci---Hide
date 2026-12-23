@@ -4,13 +4,14 @@
 
 ## Last Updated
 - **Date:** 2026-12-23
-- **Branch:** `feat/shizuku-app-hiding` (merged `origin/main` @ `2ebedc7` → PR #4)
-- **App Version:** `1.2.0` (`versionCode = 4`)
-- **Latest Verified Local Suite:** **68/68 tests passing** (0 failures, 0 errors, 0 skipped), `lintDebug` **0 errors** (92 warnings), `lintVitalRelease` passed, `apksigner verify` & `jarsigner -verify` passed.
-  - `VaultShield-v1.2.0-release.apk` (18 MB): `5eccdad53020c4fd8d76830ff3595172c73412eeb64057dff693c41acfaa3af4`
-  - `VaultShield-v1.2.0-release.aab` (14 MB): `e3a3c17012552f9c0a200b46264a0aa55bffcdc85ec00b62a58459568f54c736`
+- **Branch:** `feat/easy-app-hide-setup` (branched from `main` @ `9244308` → PR #5)
+- **App Version:** `1.3.0` (`versionCode = 5`)
+- **Latest Verified Local Suite:** **74/74 tests passing** (0 failures, 0 errors, 0 skipped), `lintDebug` **0 errors** (94 warnings), `lintVitalRelease` passed, `apksigner verify` & `jarsigner -verify` passed.
+  - `VaultShield-v1.3.0-release.apk` (18 MB): `42813db857adc980ad966688880db8c47a8d4ac785669836ac8a7223b6ea73a8`
+  - `VaultShield-v1.3.0-release.aab` (14 MB): `3daa1ea8dc4adac9b595a4be1902497097e3d87db87d2d97b32e0694b86a4a94`
   - Signing cert SHA-256: `b195ea17adbfa3f757776e9059c4fbd72460476bca21ff4ce343db5653e341e1`
-- **Prior Docs / SQLCipher Fix:** `9cda3f4` (15-file docs), `1f12393` (`TASK-015` SQLCipher code-26 fix), `2ebedc7` (`TASK-011` CI run `51277158938` green).
+- **Completed in v1.3.0 (`TASK-017`):** Guided 3-step Hide Apps setup wizard (`AppHideSetupAdvisor`), 1-tap `Install Shizuku` / `Developer Options` / `About Phone` / `Allow Hide Apps` shortcuts, post-reboot quick restart card (`shizukuSetupCompletedOnce`), Android 15+ Private Space shortcut, 1-tap Unhide All confirmation dialog.
+- **Prior Releases:** `9244308` (PR #4 `v1.2.0` Shizuku real app hiding), `1f12393` (`TASK-015` SQLCipher code-26 fix), `64c561d` (PR #3 `v1.1.0`).
 
 ## 0. Completed in v1.2.0 (`TASK-016` — Shizuku Real App Hiding)
 - Implemented `dev.rikka.shizuku:api/provider:13.1.5`, `IAppHideService.aidl`, `ShizukuAppHideUserService`, `ShizukuAppHideManager`, pure-Kotlin `AppHideDecisionEngine`, and Real-vault-only `HideAppsScreen`.

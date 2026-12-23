@@ -1,18 +1,18 @@
 # Development Status — VaultShield
 
-> Live dashboard of implementation and verification status as of **December 23, 2026** (`v1.2.0`, `versionCode = 4`, branch `feat/shizuku-app-hiding` → PR #4).
+> Live dashboard of implementation and verification status as of **December 23, 2026** (`v1.3.0`, `versionCode = 5`, branch `feat/easy-app-hide-setup` → PR #5).
 > Allowed statuses: `NOT STARTED`, `IN PROGRESS`, `PARTIALLY COMPLETED`, `COMPLETED`, `BLOCKED`, `NEEDS TESTING`, `VERIFIED`.
 
 ## Overall Summary
 
 | Metric | Value |
 | --- | --- |
-| Current Branch | `feat/shizuku-app-hiding` (merged `origin/main` @ `2ebedc7` → PR #4) |
-| Previous `main` Commit | `2ebedc7` (includes PR #3 `64c561d` + `TASK-015` SQLCipher code-26 fix `1f12393`) |
-| App Version | `1.2.0` (`versionCode = 4`) |
-| Automated Tests | 12 test files / **68 `@Test` cases** (0 failures, 0 errors, 0 skipped) |
-| Lint | `lintDebug` **0 errors** (92 warnings) |
-| Signed Release APK / AAB | **Built & Verified** (`release-artifacts/v1.2.0`: APK `18 MB` `5eccdad5…`, AAB `14 MB` `e3a3c170…`, `apksigner` & `jarsigner` verified) |
+| Current Branch | `feat/easy-app-hide-setup` (branched from `main` @ `9244308` → PR #5) |
+| Previous `main` Commit | `9244308` (PR #4 — `v1.2.0` Shizuku real app hiding + `TASK-015` SQLCipher fix) |
+| App Version | `1.3.0` (`versionCode = 5`) |
+| Automated Tests | 13 test files / **74 `@Test` cases** (0 failures, 0 errors, 0 skipped) |
+| Lint | `lintDebug` **0 errors** (94 warnings); `lintVitalRelease` passed |
+| Signed Release APK / AAB | **Built & Verified** (`release-artifacts/v1.3.0`: APK `18 MB` `42813db8…`, AAB `14 MB` `3daa1ea8…`, `apksigner` & `jarsigner` verified) |
 | Physical Device QA | `NOT STARTED` (required for live Shizuku Wireless Debugging IPC & SQLCipher existing-DB upgrade) |
 
 ## Phase Status Overview

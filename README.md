@@ -5,19 +5,20 @@
 > **Zero Network Permission:** VaultShield does **not** request `INTERNET`. Nothing ever leaves your device unless you explicitly export an encrypted `.pvault` backup or unhide a file.
 
 - **Package / Application ID:** `io.github.sureshkrishnab.vaultshield` (debug suffix: `.debug`)
-- **Current Version:** `1.2.0` (`versionCode = 4`)
+- **Current Version:** `1.3.0` (`versionCode = 5`)
 - **Platform:** Native Android 10–16 (`minSdk = 29`, `targetSdk = 36`, `compileSdk = 36`)
 - **Repository:** `https://github.com/SureshkrishnaB-DataEngineer/Calci---Hide`
 
-## Main Features (v1.2.0)
+## Main Features (v1.3.0)
 
-- **Real App Hiding Inside Calculator (Shizuku, No Root, 100% Offline)**
+- **Real App Hiding Inside Calculator — Easy Guided Setup (Shizuku, No Root, 100% Offline)**
+  - **Guided 3-Step Setup Wizard** inside the **Hide** tab with progress bar & auto-checkmarks: **1. Install Shizuku** (1-tap Play Store / official page shortcut), **2. Start Shizuku** (1-tap **Developer Options**, **About Phone**, and **Open Shizuku** shortcuts), **3. Allow Hide Apps** (1-tap permission prompt).
+  - **Post-Reboot Quick Restart Card:** Remembers completed setup (`shizukuSetupCompletedOnce`) and shows a compact 10-second restart card after a phone reboot.
+  - **Android 15+ Zero-App Option:** Shows a built-in **Private Space** shortcut (`Settings → Security`) on API 35+ devices for users who want zero extra downloads.
   - Uses Shizuku (`dev.rikka.shizuku:api/provider:13.1.5`) via an AIDL `UserService` (`IAppHideService.aidl`) running `pm disable-user --user 0` / `pm enable --user 0` with strict package-name regex validation and argument arrays.
-  - Genuinely removes selected apps from the home screen & app drawer while preserving 100% of app data and logins.
-  - Open hidden apps from the **Hide** tab (Real vault only — completely hidden in **Decoy** mode).
+  - Genuinely removes selected apps from the home screen & app drawer while preserving 100% of app data and logins; includes a **1-tap Unhide All** dialog and copyable emergency recovery command (`adb shell pm enable --user 0 <package>`).
   - Auto re-hides temporarily opened apps when leaving them (after a 5 s launch grace), on `ACTION_SCREEN_OFF`, or when tapping **Lock Vault**.
-  - Blocks hiding VaultShield, Shizuku, default launcher, and critical OS packages, and provides a copyable emergency recovery command (`adb shell pm enable --user 0 <package>`).
-  - *Note:* Requires one-time Shizuku setup via Wireless Debugging (Android 11+); on non-rooted phones Shizuku must be restarted after reboot.
+  - **Hide** tab is Real vault only — completely absent in **Decoy** mode.
 - **Working Calculator Disguise (`DEG` / `RAD` + Landscape)**
   - Evaluates arithmetic, powers, factorials, logarithms, percentages, and trig in both degrees and radians.
   - Enter your 6–12 digit **Master PIN** + `=` to unlock the real vault; enter an optional **Decoy PIN** + `=` to open an isolated decoy vault.

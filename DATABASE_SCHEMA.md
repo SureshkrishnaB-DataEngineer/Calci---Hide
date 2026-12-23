@@ -116,6 +116,7 @@ JSON-serialized `VaultPrefsData` encrypted with Tink `prefsAead` (`AES256_GCM`).
 | `hiddenPackagesSnapshot` | `Set<String>` | `emptySet()` | Background-readable mirror of `hidden_apps` (`v1.2.0`) |
 | `temporarilyUnhiddenPackages` | `Map<String, Long>` | `emptyMap()` | Hidden apps launched from the vault mapped to launch epoch ms for auto-rehide (`v1.2.0`) |
 | `autoRehideHiddenApps` | `Boolean` | `true` | Auto re-hide opened hidden apps on leave / screen off / lock (`v1.2.0`) |
+| `shizukuSetupCompletedOnce` | `Boolean` | `false` | Enables compact post-reboot Shizuku restart card instead of full 3-step wizard (`v1.3.0`) |
 | `callLockEnabled` | `Boolean` | `false` | Master Call Lock toggle |
 | `intruderSelfieEnabled` | `Boolean` | `false` | Optional intruder camera toggle |
 | `themeMode` | `ThemeMode` | `SYSTEM` | `SYSTEM`, `LIGHT`, `DARK` |

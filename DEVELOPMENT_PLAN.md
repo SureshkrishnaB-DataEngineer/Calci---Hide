@@ -74,9 +74,10 @@
   11. Configure release signing GitHub Secrets and verify signed release APK/AAB (`TASK-011`).
   12. Execute full physical-device QA matrix (Pixel + OEM device) (`TASK-012`).
   13. Record Play Console FGS `specialUse` demo video, complete transparent store listing, and launch closed testing (`TASK-013`).
+  14. Implement Shizuku-based real app hiding inside Calculator Vault (`TASK-016`, `v1.2.0`, Room v2 `MIGRATION_1_2`).
 - **Dependencies:** Phase 6 merged.
 - **Completion Criteria:** All high/medium audit tasks closed & tested, CI signed release passes, physical QA matrix signed off, Play Console closed track approved.
-- **Status:** `IN PROGRESS` (`TASK-001` completed; ready for `TASK-003` / `TASK-004`).
+- **Status:** `IN PROGRESS` (`TASK-001`, `TASK-011` done; `TASK-015` SQLCipher fix & `TASK-016` Shizuku app hiding implemented & passing 68/68 JVM/Robolectric tests, pending physical-device QA).
 
 ## Phase 8 — V2 Post-Launch Features (`v2.0.0`)
 - **Objective:** Implement Per-Contact Call Lock using Android `CallScreeningService` + Contact Picker while preserving zero `READ_CALL_LOG` / `READ_CONTACTS` permissions.

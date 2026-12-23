@@ -1,10 +1,10 @@
 # Database & Encrypted Storage Schema — VaultShield
 
-> Authoritative schema reference matching Room schema [app/schemas/io.github.sureshkrishnab.vaultshield.data.local.VaultDatabase/1.json](app/schemas/io.github.sureshkrishnab.vaultshield.data.local.VaultDatabase/1.json) and [EncryptedPrefsStore.kt](app/src/main/java/io/github/sureshkrishnab/vaultshield/data/local/EncryptedPrefsStore.kt). **Never include real passwords, keys, salts, or tokens here.**
+> Authoritative schema reference matching Room schema [app/schemas/io.github.sureshkrishnab.vaultshield.data.local.VaultDatabase/2.json](app/schemas/io.github.sureshkrishnab.vaultshield.data.local.VaultDatabase/2.json) and [EncryptedPrefsStore.kt](app/src/main/java/io/github/sureshkrishnab/vaultshield/data/local/EncryptedPrefsStore.kt). **Never include real passwords, keys, salts, or tokens here.**
 
 ## 1. Room + SQLCipher Databases
 
-Two physically isolated SQLCipher AES-256 databases share the same Room schema (`version = 1`, `exportSchema = true`, `identityHash = "a09348c2e3b788c19ba80c26983458e1"`):
+Two physically isolated SQLCipher AES-256 databases share the same Room schema (`version = 2`, `exportSchema = true`, `identityHash = "be76893ca9f171cb3f635d1ec65fa040"`):
 - `vault_real.db` — opened only in `VaultMode.REAL` with Real vault's 32-byte random passphrase.
 - `vault_decoy.db` — opened only in `VaultMode.DECOY` with Decoy vault's 32-byte random passphrase.
 
@@ -72,9 +72,21 @@ Records failed unlock attempts and encrypted front-camera snapshot references (R
 | `failedAttempts` | `INTEGER` | `NOT NULL` | Cumulative failure count |
 | `photoBlobName` | `TEXT` | `NULLABLE` | `intruder_<uuid>.enc` |
 
+### `hidden_apps` *(Added in Schema v2 / `v1.2.0`)*
+Tracks packages hidden from the Android launcher & app drawer via Shizuku (Real DB only; mirrored to `vault_prefs.pb.hiddenPackagesSnapshot` for background auto-rehide).
+
+| Column | SQLite Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `packageName` | `TEXT` | `PRIMARY KEY NOT NULL` | Android package name |
+| `displayLabel` | `TEXT` | `NOT NULL` | Cached app label |
+| `isHidden` | `INTEGER` | `NOT NULL` | Boolean (`1` = hidden, `0` = temporarily open) |
+| `addedAtMillis` | `INTEGER` | `NOT NULL` | Epoch ms |
+| `lastOpenedAtMillis` | `INTEGER` | `NOT NULL` | Epoch ms of last in-vault launch |
+
 ## 2. Migrations & Schema History
 
-- **Schema v1** (initial release `v1.0.0`, unchanged through `v1.1.0`): No migrations yet. Any future entity change must increment `version`, commit the exported Room schema JSON under `app/schemas/`, and provide an explicit `Migration(from, to)` plus migration test.
+- **Schema v1** (`v1.0.0` – `v1.1.0`, `identityHash = "a09348c2e3b788c19ba80c26983458e1"`): Initial schema (`vault_folders`, `vault_items`, `secret_notes`, `locked_apps`, `intruder_logs`).
+- **Schema v2** (`v1.2.0`, `identityHash = "be76893ca9f171cb3f635d1ec65fa040"`): Lossless `MIGRATION_1_2` creates `hidden_apps` table (registered in both `VaultDatabase.openAndVerifyEncrypted()` and `openEncrypted()`).
 
 ## 3. Encrypted Jetpack DataStore (`vault_prefs.pb`)
 
@@ -101,6 +113,9 @@ JSON-serialized `VaultPrefsData` encrypted with Tink `prefsAead` (`AES256_GCM`).
 | `appLockEnabled` | `Boolean` | `false` | Master App Lock toggle |
 | `relockPolicy` | `RelockPolicy` | `IMMEDIATE` | `IMMEDIATE`, `SCREEN_OFF`, `ONE_MINUTE`, `FIVE_MINUTES` |
 | `lockedPackagesSnapshot` | `Set<String>` | `emptySet()` | Background-readable mirror of `locked_apps` |
+| `hiddenPackagesSnapshot` | `Set<String>` | `emptySet()` | Background-readable mirror of `hidden_apps` (`v1.2.0`) |
+| `temporarilyUnhiddenPackages` | `Map<String, Long>` | `emptyMap()` | Hidden apps launched from the vault mapped to launch epoch ms for auto-rehide (`v1.2.0`) |
+| `autoRehideHiddenApps` | `Boolean` | `true` | Auto re-hide opened hidden apps on leave / screen off / lock (`v1.2.0`) |
 | `callLockEnabled` | `Boolean` | `false` | Master Call Lock toggle |
 | `intruderSelfieEnabled` | `Boolean` | `false` | Optional intruder camera toggle |
 | `themeMode` | `ThemeMode` | `SYSTEM` | `SYSTEM`, `LIGHT`, `DARK` |

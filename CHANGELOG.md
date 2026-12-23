@@ -4,6 +4,17 @@ Chronological record of meaningful changes committed to this repository. Format 
 
 ---
 
+## [1.2.0] - 2026-12-23 (`versionCode = 4`, PR #4)
+### Added (`TASK-016`) — Shizuku-Based Real App Hiding Inside Calculator
+- Added `dev.rikka.shizuku:api:13.1.5` & `dev.rikka.shizuku:provider:13.1.5`, enabled AIDL (`aidl = true`), declared `rikka.shizuku.ShizukuProvider` & `<package android:name="moe.shizuku.privileged.api" />` in `<queries>`, and added R8 keep rules (`rikka.shizuku.**`, `moe.shizuku.**`, `IAppHideService`, `ShizukuAppHideUserService`).
+- Added `IAppHideService.aidl`, `ShizukuAppHideUserService` (UID 2000 process invoking `pm disable-user --user 0` / `pm enable --user 0` via `ProcessBuilder` argument arrays), `ShizukuAppHideManager`, and pure-Kotlin `AppHideDecisionEngine` (strict package-name regex, self/Shizuku/launcher/system blocklist, launch-grace auto-rehide rules, sanitized emergency ADB command).
+- Upgraded Room `VaultDatabase` to **`version = 2`** (`identityHash = "be76893ca9f171cb3f635d1ec65fa040"`) with lossless `MIGRATION_1_2` creating `hidden_apps` (`HiddenAppEntity` / `HiddenAppDao`), registered inside `openAndVerifyEncrypted()`.
+- Added `hiddenPackagesSnapshot`, `temporarilyUnhiddenPackages`, and `autoRehideHiddenApps` to `EncryptedPrefsStore`.
+- Added Real-vault-only **Hide** tab (`HideAppsScreen`) with Shizuku status card, Wireless Debugging setup guide, searchable app picker, **Open**, **Unhide**, **Re-hide All**, and copyable emergency ADB recovery command.
+- Wired auto-rehide on app-leave (after 5 s launch grace) and `ACTION_SCREEN_OFF` inside `AppLockMonitorService`, plus explicit re-hide on **Lock Vault**.
+- **Decoy isolation preserved:** Real vault shows 5 tabs (`Vault`, `Hide`, `Lock`, `Calls`, `Settings`); Decoy vault shows only 2 tabs (`Vault`, `Settings`).
+- **Verification:** Merged cleanly with `origin/main` (`2ebedc7`, including `TASK-015` SQLCipher code-26 fix); **68/68 tests passing** (0 failures, 0 errors, 0 skipped), `lintDebug` **0 errors** (92 warnings). Live Shizuku Wireless Debugging IPC remains `NEEDS TESTING` on physical Android hardware.
+
 ## [Unreleased] — Phase 7 (Documentation, SQLCipher Fix & Audit Remediation)
 ### Fixed (2026-12-23) — SQLCipher `SQLiteNotADatabaseException: file is not a database (code 26)`
 - **Root Cause Identified:**

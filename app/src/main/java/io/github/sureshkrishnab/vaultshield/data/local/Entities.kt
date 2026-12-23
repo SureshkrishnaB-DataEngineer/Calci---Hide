@@ -77,3 +77,13 @@ data class IntruderLogEntity(
     val failedAttempts: Int,
     val photoBlobName: String? = null
 )
+
+@Entity(tableName = "hidden_apps")
+data class HiddenAppEntity(
+    @PrimaryKey
+    val packageName: String,
+    val displayLabel: String,
+    val isHidden: Boolean = true,
+    val addedAtMillis: Long = System.currentTimeMillis(),
+    val lastOpenedAtMillis: Long = 0L
+)

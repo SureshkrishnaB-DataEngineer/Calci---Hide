@@ -100,34 +100,50 @@ class AppLockMonitorService : Service() {
             while (isActive && isScreenInteractive) {
                 val now = System.currentTimeMillis()
                 val prefs = runCatching { app.prefsStore.prefsFlow.first() }.getOrNull()
-                if (prefs != null && prefs.appLockEnabled && prefs.lockedPackagesSnapshot.isNotEmpty()) {
+                val needsAppLock = prefs != null && prefs.appLockEnabled && prefs.lockedPackagesSnapshot.isNotEmpty()
+                val needsAutoRehide = prefs != null && prefs.autoRehideHiddenApps && prefs.temporarilyUnhiddenPackages.isNotEmpty()
+                if (prefs != null && (needsAppLock || needsAutoRehide)) {
                     val fgPkg = detector.getForegroundPackageName(now)
-                    val toRelock = AppLockDecisionEngine.packageToRelockOnSwitch(
-                        previousPackage = lastObservedPackage,
-                        newPackage = fgPkg,
-                        ownPackageName = packageName,
-                        relockPolicy = prefs.relockPolicy
-                    )
-                    if (toRelock != null) {
-                        unlockedTimestamps.remove(toRelock)
+                    if (needsAutoRehide) {
+                        val toRehide = io.github.sureshkrishnab.vaultshield.apphide.AppHideDecisionEngine.packagesToRehide(
+                            temporarilyUnhidden = prefs.temporarilyUnhiddenPackages,
+                            foregroundPackage = fgPkg,
+                            ownPackageName = packageName,
+                            autoRehideEnabled = prefs.autoRehideHiddenApps,
+                            nowMillis = now
+                        )
+                        if (toRehide.isNotEmpty()) {
+                            app.rehidePackages(toRehide)
+                        }
                     }
-                    if (!fgPkg.isNullOrBlank()) {
-                        lastObservedPackage = fgPkg
-                    }
+                    if (needsAppLock) {
+                        val toRelock = AppLockDecisionEngine.packageToRelockOnSwitch(
+                            previousPackage = lastObservedPackage,
+                            newPackage = fgPkg,
+                            ownPackageName = packageName,
+                            relockPolicy = prefs.relockPolicy
+                        )
+                        if (toRelock != null) {
+                            unlockedTimestamps.remove(toRelock)
+                        }
+                        if (!fgPkg.isNullOrBlank()) {
+                            lastObservedPackage = fgPkg
+                        }
 
-                    val shouldLock = AppLockDecisionEngine.shouldLockPackage(
-                        foregroundPackage = fgPkg,
-                        ownPackageName = packageName,
-                        appLockEnabled = prefs.appLockEnabled,
-                        lockedPackages = prefs.lockedPackagesSnapshot,
-                        relockPolicy = prefs.relockPolicy,
-                        lastUnlockedAtMillis = fgPkg?.let { unlockedTimestamps[it] },
-                        lastScreenOffMillis = maxOf(lastScreenOffMillis, prefs.lastScreenOffMillis),
-                        nowMillis = now
-                    )
-                    if (shouldLock && fgPkg != null && (now - lastOverlayLaunchMillis) > OVERLAY_DEBOUNCE_MILLIS) {
-                        lastOverlayLaunchMillis = now
-                        launchLockOverlay(fgPkg)
+                        val shouldLock = AppLockDecisionEngine.shouldLockPackage(
+                            foregroundPackage = fgPkg,
+                            ownPackageName = packageName,
+                            appLockEnabled = prefs.appLockEnabled,
+                            lockedPackages = prefs.lockedPackagesSnapshot,
+                            relockPolicy = prefs.relockPolicy,
+                            lastUnlockedAtMillis = fgPkg?.let { unlockedTimestamps[it] },
+                            lastScreenOffMillis = maxOf(lastScreenOffMillis, prefs.lastScreenOffMillis),
+                            nowMillis = now
+                        )
+                        if (shouldLock && fgPkg != null && (now - lastOverlayLaunchMillis) > OVERLAY_DEBOUNCE_MILLIS) {
+                            lastOverlayLaunchMillis = now
+                            launchLockOverlay(fgPkg)
+                        }
                     }
                 } else {
                     delay(IDLE_POLL_INTERVAL_MILLIS)
@@ -170,6 +186,10 @@ class AppLockMonitorService : Service() {
                                 unlockedTimestamps.clear()
                             }
                             current.copy(lastScreenOffMillis = timestamp)
+                        }
+                        val prefs = app.prefsStore.prefsFlow.first()
+                        if (prefs.autoRehideHiddenApps && prefs.temporarilyUnhiddenPackages.isNotEmpty()) {
+                            app.rehidePackages(prefs.temporarilyUnhiddenPackages.keys.toList())
                         }
                     }
                 }

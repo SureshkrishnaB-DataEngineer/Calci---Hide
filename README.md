@@ -5,12 +5,19 @@
 > **Zero Network Permission:** VaultShield does **not** request `INTERNET`. Nothing ever leaves your device unless you explicitly export an encrypted `.pvault` backup or unhide a file.
 
 - **Package / Application ID:** `io.github.sureshkrishnab.vaultshield` (debug suffix: `.debug`)
-- **Current Version:** `1.1.0` (`versionCode = 3`)
+- **Current Version:** `1.2.0` (`versionCode = 4`)
 - **Platform:** Native Android 10–16 (`minSdk = 29`, `targetSdk = 36`, `compileSdk = 36`)
 - **Repository:** `https://github.com/SureshkrishnaB-DataEngineer/Calci---Hide`
 
-## Main Features (v1.1.0)
+## Main Features (v1.2.0)
 
+- **Real App Hiding Inside Calculator (Shizuku, No Root, 100% Offline)**
+  - Uses Shizuku (`dev.rikka.shizuku:api/provider:13.1.5`) via an AIDL `UserService` (`IAppHideService.aidl`) running `pm disable-user --user 0` / `pm enable --user 0` with strict package-name regex validation and argument arrays.
+  - Genuinely removes selected apps from the home screen & app drawer while preserving 100% of app data and logins.
+  - Open hidden apps from the **Hide** tab (Real vault only — completely hidden in **Decoy** mode).
+  - Auto re-hides temporarily opened apps when leaving them (after a 5 s launch grace), on `ACTION_SCREEN_OFF`, or when tapping **Lock Vault**.
+  - Blocks hiding VaultShield, Shizuku, default launcher, and critical OS packages, and provides a copyable emergency recovery command (`adb shell pm enable --user 0 <package>`).
+  - *Note:* Requires one-time Shizuku setup via Wireless Debugging (Android 11+); on non-rooted phones Shizuku must be restarted after reboot.
 - **Working Calculator Disguise (`DEG` / `RAD` + Landscape)**
   - Evaluates arithmetic, powers, factorials, logarithms, percentages, and trig in both degrees and radians.
   - Enter your 6–12 digit **Master PIN** + `=` to unlock the real vault; enter an optional **Decoy PIN** + `=` to open an isolated decoy vault.
@@ -21,7 +28,7 @@
   - Locked-state background imports (`MediaImportWorker`) and intruder selfies seal per-file keys to the Real vault's ECIES public key and are unsealed on the next Real vault unlock.
 - **Strict Real vs. Decoy Isolation**
   - Separate SQLCipher databases (`vault_real.db` / `vault_decoy.db`), separate blob directories (`vault_blobs_real/` / `vault_blobs_decoy/`), and independent media encryption keys.
-  - In Decoy mode, App Lock, Call Lock, Disguise, Biometrics, Intruder Logs, Backup/Restore, and Permissions controls are hidden.
+  - In Decoy mode, Hide Apps, App Lock, Call Lock, Disguise, Biometrics, Intruder Logs, Backup/Restore, and Permissions controls are hidden.
 - **Zero-Temp-File Vault**
   - Photos, videos, audio, and documents stream directly through Tink `StreamingAead`.
   - In-memory Coil 3 image viewer (disk cache disabled) and Media3 ExoPlayer with custom Tink `SeekableByteChannel` `DataSource`.
@@ -60,6 +67,7 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for the full feature-by-feature specifica
 | Background Work | WorkManager | `2.10.2` |
 | Intruder Selfie | CameraX (`core`, `camera2`, `lifecycle`) | `1.5.0` |
 | Serialization | `kotlinx-serialization-json` | `1.8.1` |
+| App Hiding IPC (optional) | Shizuku (`dev.rikka.shizuku:api` / `provider`) | `13.1.5` |
 | Testing | JUnit 4, Robolectric, Roborazzi, Android Lint | `4.13.2`, `4.14.1`, `1.39.0` |
 
 ## Important Data-Loss Warning
@@ -70,18 +78,19 @@ Because VaultShield has no cloud accounts or servers:
 
 ## Permissions Used (Minimum Needed)
 
-VaultShield intentionally avoids `INTERNET`, `READ_CALL_LOG`, `READ_CONTACTS`, `READ_MEDIA_*`, `MANAGE_EXTERNAL_STORAGE`, `BIND_ACCESSIBILITY_SERVICE`, and `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`.
+VaultShield intentionally avoids `INTERNET`, `READ_CALL_LOG`, `READ_CONTACTS`, `READ_MEDIA_*`, `MANAGE_EXTERNAL_STORAGE`, `QUERY_ALL_PACKAGES`, `BIND_ACCESSIBILITY_SERVICE`, and `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`.
 
 | Permission | Purpose (Optional unless noted) |
 | --- | --- |
-| `PACKAGE_USAGE_STATS` | App Lock foreground detection |
+| `PACKAGE_USAGE_STATS` | App Lock foreground detection & auto-rehide on app leave |
 | `SYSTEM_ALERT_WINDOW` | Incoming Call Lock overlay |
 | `READ_PHONE_STATE` | Detecting `RINGING` / `OFFHOOK` / `IDLE` for Call Lock |
 | `CAMERA` | Optional intruder selfie after 3 failed PIN attempts |
 | `POST_NOTIFICATIONS` | Discreet background import and protection notifications |
 | `USE_BIOMETRIC` | Optional Class 3 biometric unlock |
-| `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` | Keeps `AppLockMonitorService` active when apps are locked |
+| `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` | Keeps `AppLockMonitorService` active when apps are locked or auto-rehide is active |
 | `RECEIVE_BOOT_COMPLETED` | Re-arms App Lock after reboot or app update |
+| `moe.shizuku.manager.permission.API_V23` | Optional Shizuku IPC for real app hiding inside the **Hide** tab |
 
 ## Installation & Environment Setup
 

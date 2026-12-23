@@ -133,3 +133,27 @@ interface IntruderLogDao {
     @Query("DELETE FROM intruder_logs")
     suspend fun clearAll()
 }
+
+@Dao
+interface HiddenAppDao {
+    @Query("SELECT * FROM hidden_apps ORDER BY displayLabel COLLATE NOCASE ASC")
+    fun observeAll(): Flow<List<HiddenAppEntity>>
+
+    @Query("SELECT * FROM hidden_apps ORDER BY displayLabel COLLATE NOCASE ASC")
+    suspend fun getAll(): List<HiddenAppEntity>
+
+    @Query("SELECT packageName FROM hidden_apps WHERE isHidden = 1")
+    suspend fun getHiddenPackageNames(): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: HiddenAppEntity)
+
+    @Query("UPDATE hidden_apps SET isHidden = :isHidden WHERE packageName = :packageName")
+    suspend fun setHiddenState(packageName: String, isHidden: Boolean)
+
+    @Query("UPDATE hidden_apps SET lastOpenedAtMillis = :timestampMillis WHERE packageName = :packageName")
+    suspend fun updateLastOpened(packageName: String, timestampMillis: Long)
+
+    @Query("DELETE FROM hidden_apps WHERE packageName = :packageName")
+    suspend fun deleteByPackage(packageName: String)
+}

@@ -346,6 +346,40 @@ class VaultShieldScreenshotTest {
     }
 
     @Test
+    fun hideAppsScreen_screenshot() {
+        composeRule.setContent {
+            VaultShieldTheme(themeMode = ThemeMode.LIGHT) {
+                io.github.sureshkrishnab.vaultshield.ui.apphide.HideAppsScreen(
+                    shizukuStatus = io.github.sureshkrishnab.vaultshield.apphide.ShizukuStatus.READY,
+                    hiddenApps = listOf(
+                        io.github.sureshkrishnab.vaultshield.data.local.HiddenAppEntity(
+                            packageName = "com.whatsapp",
+                            displayLabel = "WhatsApp",
+                            isHidden = true
+                        ),
+                        io.github.sureshkrishnab.vaultshield.data.local.HiddenAppEntity(
+                            packageName = "org.telegram.messenger",
+                            displayLabel = "Telegram",
+                            isHidden = false
+                        )
+                    ),
+                    autoRehideEnabled = true,
+                    statusMessage = null,
+                    onRefreshShizuku = {},
+                    onRequestShizukuPermission = {},
+                    onOpenShizuku = {},
+                    onToggleAutoRehide = {},
+                    onHideApp = { _, _ -> },
+                    onUnhideApp = {},
+                    onOpenHiddenApp = {},
+                    onRehideAllNow = {}
+                )
+            }
+        }
+        composeRule.onRoot().captureRoboImage()
+    }
+
+    @Test
     fun databaseErrorRecovery_screenshot() {
         composeRule.setContent {
             VaultShieldTheme(themeMode = ThemeMode.LIGHT) {

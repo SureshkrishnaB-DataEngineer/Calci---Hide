@@ -1,20 +1,19 @@
 # Development Status — VaultShield
 
-> Live dashboard of implementation and verification status as of **December 23, 2026** (commit `64c561d`, `v1.1.0`, `versionCode = 3`).
+> Live dashboard of implementation and verification status as of **December 23, 2026** (`v1.2.0`, `versionCode = 4`, branch `feat/shizuku-app-hiding` → PR #4).
 > Allowed statuses: `NOT STARTED`, `IN PROGRESS`, `PARTIALLY COMPLETED`, `COMPLETED`, `BLOCKED`, `NEEDS TESTING`, `VERIFIED`.
 
 ## Overall Summary
 
 | Metric | Value |
 | --- | --- |
-| Current Branch | `main` (in sync with `origin/main`) |
-| Latest Merge Commit | `64c561d596586cf4a71d6f308316b21856519d1e` (PR #3) |
-| App Version | `1.1.0` (`versionCode = 3`) |
-| Latest GitHub Actions CI | Run `51277158938` (on `1f12393`) — **SUCCESS** (62/62 tests, lint, screenshots, debug APK, **signed release APK & AAB**) |
-| Signed Release APK / AAB | **Built & Signed** (`app-release.apk` `8.6 MB` zip / `app-release.aab` `13.5 MB` zip in CI run `51277158938`) |
-| Production Source | 45 Kotlin files under `app/src/main/java/` (added `VaultDatabaseDiagnostics.kt`, `DatabaseErrorRecoveryScreen.kt`) |
-| Automated Tests | 11 test files / 62 `@Test` cases (0 failures, 0 skipped) |
-| Physical Device QA | `NOT STARTED` |
+| Current Branch | `feat/shizuku-app-hiding` (merged `origin/main` @ `2ebedc7` → PR #4) |
+| Previous `main` Commit | `2ebedc7` (includes PR #3 `64c561d` + `TASK-015` SQLCipher code-26 fix `1f12393`) |
+| App Version | `1.2.0` (`versionCode = 4`) |
+| Automated Tests | 12 test files / **68 `@Test` cases** (0 failures, 0 errors, 0 skipped) |
+| Lint | `lintDebug` **0 errors** (92 warnings) |
+| Signed Release APK / AAB | **Built & Verified** (`release-artifacts/v1.2.0`: APK `18 MB` `5eccdad5…`, AAB `14 MB` `e3a3c170…`, `apksigner` & `jarsigner` verified) |
+| Physical Device QA | `NOT STARTED` (required for live Shizuku Wireless Debugging IPC & SQLCipher existing-DB upgrade) |
 
 ## Phase Status Overview
 
@@ -42,6 +41,7 @@
 | Zero-Leak Viewers (Coil 3, Media3, `EncryptedPdfViewer`) | `NEEDS TESTING` | Code complete; needs physical 100 MB video scrubbing, PDF test & `adb shell` leak audit. |
 | 30-Day Recycle Bin (`TrashPurgeWorker`) | `PARTIALLY COMPLETED` | Works while unlocked; expired trash is not purged on unlock when worker runs locked. |
 | Real-Time App Locker (`AppLockMonitorService`) | `NEEDS TESTING` | 5/5 tests in `AppLockDecisionEngineTest`; physical latency/drain/reboot check pending. |
+| Real App Hiding via Shizuku (`TASK-016`, `v1.2.0`) | `NEEDS TESTING` | 4/4 tests in `AppHideDecisionEngineTest`, `HiddenAppDao` test, `hideAppsScreen_screenshot`; live Shizuku Wireless Debugging IPC pending. |
 | Biometric `CryptoObject` Invalidation (S7) | `NEEDS TESTING` | Implemented in `BiometricCryptoHelper`; needs physical enrollment-change test. |
 | Incoming Call Locker (`CallLockOverlayManager`) | `PARTIALLY COMPLETED` | 4/4 tests in `CallLockDecisionEngineTest`; no intruder selfie on Call Lock, no Pattern, untracked scope, needs real dialer QA. |
 | Intruder Selfie (`IntruderCameraCapture`) | `PARTIALLY COMPLETED` | Wired in Calculator Gate & App Lock; missing in Call Lock; camera hardware test pending. |

@@ -92,6 +92,24 @@ class VaultDatabaseRobolectricTest {
     }
 
     @Test
+    fun hiddenApps_crudAndRealDecoyIsolation() = runTest {
+        realDb.hiddenAppDao().upsert(
+            HiddenAppEntity(packageName = "com.whatsapp", displayLabel = "WhatsApp", isHidden = true)
+        )
+        assertEquals(listOf("com.whatsapp"), realDb.hiddenAppDao().getHiddenPackageNames())
+        assertTrue(decoyDb.hiddenAppDao().getAll().isEmpty())
+
+        realDb.hiddenAppDao().setHiddenState("com.whatsapp", false)
+        assertTrue(realDb.hiddenAppDao().getHiddenPackageNames().isEmpty())
+
+        realDb.hiddenAppDao().setHiddenState("com.whatsapp", true)
+        assertEquals(listOf("com.whatsapp"), realDb.hiddenAppDao().getHiddenPackageNames())
+
+        realDb.hiddenAppDao().deleteByPackage("com.whatsapp")
+        assertTrue(realDb.hiddenAppDao().getAll().isEmpty())
+    }
+
+    @Test
     fun openAndVerifyEncrypted_rejectsEmptyKeyWithoutDeletingFile() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbFile = context.getDatabasePath("test_empty_key.db").apply {

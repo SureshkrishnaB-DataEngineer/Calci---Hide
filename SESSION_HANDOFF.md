@@ -4,10 +4,20 @@
 
 ## Last Updated
 - **Date:** 2026-12-23
-- **Branch:** `main` (tracking `origin/main`)
-- **App Version:** `1.1.0` (`versionCode = 3`)
-- **Prior Docs Commit:** `9cda3f4` (15-file documentation suite on top of `64c561d` PR #3)
-- **Latest Verified CI:** GitHub Actions `Android CI` run `51277158938` (on `1f12393`) — **SUCCESS** (62/62 tests, lint, screenshots, debug APK, **signed `app-release.apk` & `app-release.aab`** with R8 enabled). Release signing secrets configured (`[HIDDEN]`).
+- **Branch:** `feat/shizuku-app-hiding` (merged `origin/main` @ `2ebedc7` → PR #4)
+- **App Version:** `1.2.0` (`versionCode = 4`)
+- **Latest Verified Local Suite:** **68/68 tests passing** (0 failures, 0 errors, 0 skipped), `lintDebug` **0 errors** (92 warnings), `lintVitalRelease` passed, `apksigner verify` & `jarsigner -verify` passed.
+  - `VaultShield-v1.2.0-release.apk` (18 MB): `5eccdad53020c4fd8d76830ff3595172c73412eeb64057dff693c41acfaa3af4`
+  - `VaultShield-v1.2.0-release.aab` (14 MB): `e3a3c17012552f9c0a200b46264a0aa55bffcdc85ec00b62a58459568f54c736`
+  - Signing cert SHA-256: `b195ea17adbfa3f757776e9059c4fbd72460476bca21ff4ce343db5653e341e1`
+- **Prior Docs / SQLCipher Fix:** `9cda3f4` (15-file docs), `1f12393` (`TASK-015` SQLCipher code-26 fix), `2ebedc7` (`TASK-011` CI run `51277158938` green).
+
+## 0. Completed in v1.2.0 (`TASK-016` — Shizuku Real App Hiding)
+- Implemented `dev.rikka.shizuku:api/provider:13.1.5`, `IAppHideService.aidl`, `ShizukuAppHideUserService`, `ShizukuAppHideManager`, pure-Kotlin `AppHideDecisionEngine`, and Real-vault-only `HideAppsScreen`.
+- Upgraded Room `VaultDatabase` to **`version = 2`** with lossless `MIGRATION_1_2` (`hidden_apps`), registered inside `openAndVerifyEncrypted()`.
+- Wired auto-rehide on app-leave (5 s launch grace), `ACTION_SCREEN_OFF`, and **Lock Vault**; kept Decoy mode strictly isolated (`Vault` + `Settings` only).
+- Zero restricted permissions added (only `moe.shizuku.manager.permission.API_V23` from Shizuku provider).
+- Physical-device verification of live Shizuku Wireless Debugging pairing/IPC remains `NEEDS TESTING`.
 
 ## 1. What Was Completed in This Session
 1. **Permanent documentation suite (`9cda3f4`):** Audited repo and established 15-file GitHub-centric docs.

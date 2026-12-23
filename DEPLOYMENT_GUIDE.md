@@ -39,11 +39,11 @@ Workflow: [.github/workflows/android-ci.yml](.github/workflows/android-ci.yml).
 Triggers: push to `main`, pull requests to `main`, and `workflow_dispatch`.
 
 ### Required GitHub Repository Secrets (for Signed Releases)
-Currently **NOT configured** (`SKIP_RELEASE: true` observed in run `51253374164`):
+**Configured and verified** on 2026-12-23 (CI run `51277158938` succeeded with `assembleRelease` + `bundleRelease`):
 
 | Secret Name | Value |
 | --- | --- |
-| `KEYSTORE_BASE64` | Base64-encoded release `.jks` keystore (`base64 -w 0 vaultshield-release.jks`) |
+| `KEYSTORE_BASE64` | `[HIDDEN]` Base64-encoded 4096-bit RSA PKCS12 release keystore |
 | `KEYSTORE_PASSWORD` | `[HIDDEN]` Keystore password |
 | `KEY_ALIAS` | `[HIDDEN]` Key alias |
 | `KEY_PASSWORD` | `[HIDDEN]` Private key password |
@@ -53,8 +53,8 @@ CI decodes the keystore only on non-PR events (`github.event_name != 'pull_reque
 ### CI Artifacts Produced
 - `vaultshield-screenshots` — Roborazzi rendered PNGs
 - `vaultshield-debug-apk` — Debug APK
-- `vaultshield-release-apk` — Signed release APK *(only when signing secrets are set on non-PR run)*
-- `vaultshield-release-aab` — Signed Play App Bundle *(only when signing secrets are set on non-PR run)*
+- `vaultshield-release-apk` — Signed release APK *(verified in run `51277158938`)*
+- `vaultshield-release-aab` — Signed Play App Bundle *(verified in run `51277158938`)*
 - `gradle-test-report` — Uploaded on failure only
 
 ## 4. Google Play Store Submission Checklist (2026 API 36 Mandate)
@@ -62,7 +62,7 @@ CI decodes the keystore only on non-PR events (`github.event_name != 'pull_reque
 - [x] `targetSdk = 36`, `compileSdk = 36`
 - [x] Restricted permissions excluded (`INTERNET`, `READ_CALL_LOG`, `READ_CONTACTS`, `READ_MEDIA_*`, `MANAGE_EXTERNAL_STORAGE`, `BIND_ACCESSIBILITY_SERVICE`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`)
 - [x] `PRIVACY_POLICY.md` created (host publicly on GitHub/Pages URL for Play Console)
-- [ ] Configure release signing GitHub Secrets and produce signed `.aab` (`TASK-011`)
+- [x] Configure release signing GitHub Secrets and produce signed `.aab` (`TASK-011` — run `51277158938`)
 - [ ] Complete mandatory physical-device QA matrix, especially R8 release build verification (`TASK-012`)
 - [ ] Submit Play Console **Foreground Service (`specialUse`)** declaration + short demo video showing App Lock in action
 - [ ] Use transparent Play Store metadata disclosing Calculator Vault, App Lock, and Call Lock (avoid deceptive Google Calculator mimicry)

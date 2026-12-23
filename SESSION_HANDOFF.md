@@ -7,7 +7,7 @@
 - **Branch:** `main` (tracking `origin/main`)
 - **App Version:** `1.1.0` (`versionCode = 3`)
 - **Prior Docs Commit:** `9cda3f4` (15-file documentation suite on top of `64c561d` PR #3)
-- **Latest Local Verification:** `gradle testDebugUnitTest lintDebug recordRoborazziDebug assembleDebug --stacktrace` — **BUILD SUCCESSFUL** (**62/62 tests passing**, 0 failures, 0 skipped, 0 lint errors, debug APK built).
+- **Latest Verified CI:** GitHub Actions `Android CI` run `51277158938` (on `1f12393`) — **SUCCESS** (62/62 tests, lint, screenshots, debug APK, **signed `app-release.apk` & `app-release.aab`** with R8 enabled). Release signing secrets configured (`[HIDDEN]`).
 
 ## 1. What Was Completed in This Session
 1. **Permanent documentation suite (`9cda3f4`):** Audited repo and established 15-file GitHub-centric docs.

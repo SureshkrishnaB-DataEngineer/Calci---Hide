@@ -10,8 +10,8 @@
 | Current Branch | `main` (in sync with `origin/main`) |
 | Latest Merge Commit | `64c561d596586cf4a71d6f308316b21856519d1e` (PR #3) |
 | App Version | `1.1.0` (`versionCode = 3`) |
-| Latest GitHub Actions CI | Run `51253374164` (on `64c561d`) — **SUCCESS**; Local Gradle suite — **SUCCESS** (62/62 tests, lint, screenshots, debug APK) |
-| Signed Release APK / AAB | **Skipped** (`SKIP_RELEASE: true` — signing secrets not configured) |
+| Latest GitHub Actions CI | Run `51277158938` (on `1f12393`) — **SUCCESS** (62/62 tests, lint, screenshots, debug APK, **signed release APK & AAB**) |
+| Signed Release APK / AAB | **Built & Signed** (`app-release.apk` `8.6 MB` zip / `app-release.aab` `13.5 MB` zip in CI run `51277158938`) |
 | Production Source | 45 Kotlin files under `app/src/main/java/` (added `VaultDatabaseDiagnostics.kt`, `DatabaseErrorRecoveryScreen.kt`) |
 | Automated Tests | 11 test files / 62 `@Test` cases (0 failures, 0 skipped) |
 | Physical Device QA | `NOT STARTED` |
@@ -24,9 +24,9 @@
 | Phase 2 | Encrypted Media Vault, Viewers, Secret Notes, Trash | `NEEDS TESTING` | Code complete; 100 MB video, PDF, `adb shell` leak check & unlock-time trash purge pending. |
 | Phase 3 | Real-Time App Locker & Biometric Binding | `NEEDS TESTING` | Decision engine verified; `<500 ms` OEM latency, battery & biometric invalidation tests pending. |
 | Phase 4 | Incoming Call Locker & Live Preview | `PARTIALLY COMPLETED` | Decision engine verified; missing Call Lock intruder capture/pattern option & real dialer QA. |
-| Phase 5 | Intruder Selfie, `.pvault` Backup, CI & Release | `PARTIALLY COMPLETED` | Unit tests & CI debug green; backup thumbnail/dedup gaps, baseline goldens & signing secrets pending. |
+| Phase 5 | Intruder Selfie, `.pvault` Backup, CI & Release | `PARTIALLY COMPLETED` | CI signed release APK/AAB & unit tests green; backup thumbnail/dedup gaps & baseline goldens pending. |
 | Phase 6 (`v1.1.0`) | Security, Reliability & UX Hardening (S1–S9, F1–F4, U1–U7) | `VERIFIED` | Merged via PR #3; hardware-dependent checks tracked in Phase 7. |
-| Phase 7 | Documentation System, Audit Debt & Physical Device QA | `IN PROGRESS` | Permanent documentation suite being established; code-audit fixes & physical QA remain. |
+| Phase 7 | Documentation System, Audit Debt & Physical Device QA | `IN PROGRESS` | Docs & SQLCipher fix pushed; signed release CI verified; physical QA & remaining audit tasks open. |
 | Phase 8 (`v2.0.0`) | Post-Launch (Per-Contact Call Lock via `CallScreeningService`) | `NOT STARTED` | Deferred to post-launch. |
 
 ## Feature / Module Status
@@ -36,7 +36,7 @@
 | Calculator Engine (`DEG`/`RAD`, scientific) | `VERIFIED` | 6/6 tests in `CalculatorEngineTest`; Roborazzi screenshots pass. |
 | Key Hierarchy & `VaultKeyEnvelope` (S1) | `VERIFIED` | 3/3 tests in `VaultKeyEnvelopeTest`; 8/8 in `PinHasherTest`; StrongBox hardware test pending. |
 | Monotonic `LockoutClock` (S6) | `VERIFIED` | 3/3 tests in `LockoutClockTest`. |
-| Room + SQLCipher Real/Decoy Isolation | `VERIFIED` | 3/3 tests in `VaultDatabaseRobolectricTest`; schema `1.json` exported. |
+| Room + SQLCipher Real/Decoy Isolation | `NEEDS TESTING` | Code & `TASK-015` recovery fix pass 62/62 JVM/Robolectric tests; real `libsqlcipher.so` device check pending. |
 | Launcher Icon Disguise (`AppIconSwitcher`) | `NEEDS TESTING` | Implemented in manifest & switcher; needs OEM launcher verification. |
 | Media Import/Export & Locked Queue (`MediaImportWorker`) | `NEEDS TESTING` | Code complete; needs physical E2E locked-import & OEM Photo Picker delete check. |
 | Zero-Leak Viewers (Coil 3, Media3, `EncryptedPdfViewer`) | `NEEDS TESTING` | Code complete; needs physical 100 MB video scrubbing, PDF test & `adb shell` leak audit. |
@@ -47,10 +47,10 @@
 | Intruder Selfie (`IntruderCameraCapture`) | `PARTIALLY COMPLETED` | Wired in Calculator Gate & App Lock; missing in Call Lock; camera hardware test pending. |
 | `.pvault` v2 Streaming Backup / Verify / Restore | `PARTIALLY COMPLETED` | 7/7 tests in `EncryptedBackupManagerTest`; omits thumbnails, no note/folder dedup, `verifyBackup` buffer not zeroized. |
 | Corrupted Prefs Safe Recovery (`EncryptedPrefsStore`) | `NEEDS TESTING` | UI screenshot tested; DataStore recovery after file deletion needs Robolectric test. |
-| GitHub Actions Debug CI & Lint | `VERIFIED` | Run `51253374164` succeeded (`testDebugUnitTest`, `lintDebug`, `recordRoborazziDebug`, `assembleDebug`). |
+| GitHub Actions Debug CI & Lint | `VERIFIED` | Run `51277158938` succeeded (`testDebugUnitTest`, `lintDebug`, `recordRoborazziDebug`, `assembleDebug`). |
 | Roborazzi Regression Gating | `PARTIALLY COMPLETED` | CI runs `recordRoborazziDebug` (not `verifyRoborazziDebug`); no baseline PNGs committed. |
-| Signed Release APK / AAB | `BLOCKED` | GitHub Secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) not configured. |
-| Google Play Store Submission | `BLOCKED` | Requires signed AAB, physical QA matrix, FGS `specialUse` demo video, and Play Console account. |
+| Signed Release APK / AAB | `VERIFIED` | Run `51277158938` succeeded (`assembleRelease` + `bundleRelease` with R8 enabled). |
+| Google Play Store Submission | `BLOCKED` | Requires physical QA matrix (incl. R8 runtime), FGS `specialUse` demo video, and Play Console account. |
 | Per-Contact Call Lock (V2) | `NOT STARTED` | Post-launch roadmap item. |
 
 ## Verified Blockers & Open Risks

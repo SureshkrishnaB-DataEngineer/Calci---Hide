@@ -31,10 +31,10 @@ All tests live under `app/src/test/java/io/github/sureshkrishnab/vaultshield/`.
 - **Screenshot:** `databaseErrorRecovery_screenshot.png` recorded and visually inspected
 - **APK:** `app/build/outputs/apk/debug/app-debug.apk` built cleanly
 
-### GitHub Actions CI (pre-fix baseline `64c561d`)
-- **Workflow:** `.github/workflows/android-ci.yml` (*Android CI*)
-- **Run ID:** `51253374164` (`main`, commit `64c561d596586cf4a71d6f308316b21856519d1e`) — **SUCCESS** (`2m 42s`, 50 tests at that commit)
-- **Skipped step:** `assembleRelease` & `bundleRelease` (`SKIP_RELEASE: true` — signing secrets not configured).
+### GitHub Actions CI (`51277158938` on `1f12393`)
+- **Workflow:** `.github/workflows/android-ci.yml` (*Android CI*) — **SUCCESS** (`4m 37s`)
+- **Checks passed:** `testDebugUnitTest` (62/62), `lintDebug`, `recordRoborazziDebug`, `assembleDebug`, **signed `assembleRelease` & `bundleRelease`** (R8 enabled).
+- **Artifacts:** `vaultshield-release-apk`, `vaultshield-release-aab`, `vaultshield-debug-apk`, `vaultshield-screenshots`.
 
 *Note:* Robolectric unit tests cannot execute Android native `libsqlcipher.so` directly on the JVM, so real SQLCipher `nativeKey` / `SELECT COUNT(*) FROM sqlite_schema;` verification against an encrypted DB file must be performed on a physical Android device or emulator (`TASK-012` / `TASK-015`).
 

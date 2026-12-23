@@ -19,13 +19,14 @@ Chronological record of meaningful changes committed to this repository. Format 
 - Permanent GitHub-centric documentation suite: `AGENTS.md`, `SESSION_HANDOFF.md`, `PROJECT_CONTEXT.md`, `REQUIREMENTS.md`, `DEVELOPMENT_STATUS.md`, `DEVELOPMENT_PLAN.md`, `TASK_TRACKER.md`, `TECHNICAL_ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_DOCUMENTATION.md`, `DECISION_LOG.md`, `TESTING_DOCUMENTATION.md`, `DEPLOYMENT_GUIDE.md`, and `CHANGELOG.md`.
 - Expanded `README.md` with installation, environment setup, build/test/deploy commands, and links to all documentation files.
 
+- **Release Signing (`TASK-011`):** Configured GitHub Actions release signing secrets (`[HIDDEN]`) and verified signed `app-release.apk` & `app-release.aab` (with R8 enabled) in CI run `51277158938`.
+
 ### Discovered (Audit Findings — Not Yet Fixed)
 - Unused legacy `appLockPinHash`, `appLockPinSalt`, `appLockPinIterations` fields in `EncryptedPrefsStore.kt`.
 - `CallLockOverlayManager` omits Intruder Selfie capture, Pattern option, and lifecycle-managed coroutine scope.
 - `TrashPurgeWorker` only purges when unlocked; no purge triggered on vault unlock.
 - `.pvault` v2 backup omits thumbnails (`thumbFileName`), lacks note/folder dedup on repeated restores, and does not zeroize the `verifyBackup` buffer.
 - CI runs `recordRoborazziDebug` rather than `verifyRoborazziDebug` (no baseline goldens committed).
-- Signed release APK/AAB CI step is skipped until release keystore GitHub Secrets are configured.
 
 ---
 

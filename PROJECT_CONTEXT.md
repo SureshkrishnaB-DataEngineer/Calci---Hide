@@ -67,10 +67,10 @@ Single-module Android Gradle project (`:app`) written in Kotlin with Jetpack Com
 
 ## 7. Existing Implementation Details (Audit Snapshot — `v1.1.0`, commit `64c561d`)
 
-- **Production code:** 43 Kotlin files, 10,271 lines under `app/src/main/java/io/github/sureshkrishnab/vaultshield/`.
-- **Test code:** 9 test files, 1,153 lines, 50 `@Test` methods under `app/src/test/java/io/github/sureshkrishnab/vaultshield/`.
-- **Git history:** 4 logical milestones on `main` (initial blueprint PDF, PR #1 `v1.0.0`, PR #2 `v1.0.1` audit fixes, PR #3 `v1.1.0` security/reliability/UX hardening).
-- **CI status:** GitHub Actions `Android CI` run `51253374164` passed (`testDebugUnitTest`, `lintDebug`, `recordRoborazziDebug`, `assembleDebug`). Signed release build skipped because release keystore secrets are not configured.
+- **Production code:** 45 Kotlin files under `app/src/main/java/io/github/sureshkrishnab/vaultshield/`.
+- **Test code:** 11 test files, 62 `@Test` methods under `app/src/test/java/io/github/sureshkrishnab/vaultshield/`.
+- **Git history:** Blueprint PDF, PR #1 `v1.0.0`, PR #2 `v1.0.1` audit fixes, PR #3 `v1.1.0` hardening, permanent documentation suite (`9cda3f4`), SQLCipher code-26 fix (`1f12393`), release signing docs (`9949b1b`).
+- **CI status:** GitHub Actions `Android CI` run `51277158938` (on `1f12393`) **passed** (`testDebugUnitTest`, `lintDebug`, `recordRoborazziDebug`, `assembleDebug`, **signed `assembleRelease` & `bundleRelease`**). Release signing secrets are configured (`[HIDDEN]`).
 
 ## 8. Project-Wide Conventions
 

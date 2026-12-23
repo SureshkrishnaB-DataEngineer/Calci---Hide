@@ -55,7 +55,7 @@ See [TASK_TRACKER.md](TASK_TRACKER.md):
 3. **`TASK-004` (P1):** Add Robolectric test verifying `EncryptedPrefsStore.recoverFromShadowOrThrow()`.
 4. **`TASK-006` (P1):** Harden `.pvault` v2 backup (zeroize `verifyBackup` buffer, thumbnail backup, note/folder dedup, warn on missing blobs).
 5. **`TASK-002` / `TASK-005` / `TASK-007` / `TASK-009` / `TASK-010` (P2):** Dead fields cleanup, unlock-time trash purge, Roborazzi baseline verification in CI, `MainActivity` refactor, immediate import orphan cleanup.
-6. **`TASK-011` / `TASK-012` / `TASK-013`:** Release signing secrets, physical-device QA matrix, Play Console submission.
+6. **`TASK-012` / `TASK-013`:** Physical-device QA matrix (incl. R8 release APK runtime check) and Play Console submission (`TASK-011` completed in run `51277158938`).
 
 ## 7. Known Problems / Notes
 - Legacy `v1.0.x` migration preserves the exact **SQLCipher DB passphrase** (all notes, folders, item metadata, locked apps, and intruder logs stay intact). Legacy `v1.0.x` media blobs stored in `filesDir/vault_blobs/` under `vaultshield_streaming_keyset` are left untouched on disk and are **not** automatically re-encrypted into `vault_blobs_real/` during DB key migration.

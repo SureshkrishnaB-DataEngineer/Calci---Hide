@@ -15,7 +15,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Optional: requested only when user explicitly toggles Intruder Selfie ON -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature
@@ -138,6 +137,15 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Monitors the currently visible app while the screen is on so VaultShield can display its user-configured App Lock shield over locked apps." />
         </service>
+
+        <activity
+            android:name=".calllock.CallLockBiometricActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.VaultShield.Translucent" />
 
         <receiver
             android:name=".calllock.IncomingCallReceiver"

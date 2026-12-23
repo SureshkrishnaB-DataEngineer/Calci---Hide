@@ -35,6 +35,7 @@ import io.github.sureshkrishnab.vaultshield.data.backup.EncryptedBackupManager
 import io.github.sureshkrishnab.vaultshield.data.local.IntruderLogEntity
 import io.github.sureshkrishnab.vaultshield.data.local.LockType
 import io.github.sureshkrishnab.vaultshield.data.local.LockedAppEntity
+import io.github.sureshkrishnab.vaultshield.data.local.PendingIntruderLog
 import io.github.sureshkrishnab.vaultshield.data.local.SecretNoteEntity
 import io.github.sureshkrishnab.vaultshield.data.local.ThemeMode
 import io.github.sureshkrishnab.vaultshield.data.local.VaultDatabase
@@ -52,7 +53,10 @@ import io.github.sureshkrishnab.vaultshield.ui.settings.PermissionAction
 import io.github.sureshkrishnab.vaultshield.ui.settings.SettingsScreen
 import io.github.sureshkrishnab.vaultshield.ui.theme.VaultShieldTheme
 import io.github.sureshkrishnab.vaultshield.ui.vault.VaultScreen
+import io.github.sureshkrishnab.vaultshield.vault.MediaImportWorker
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
@@ -65,6 +69,8 @@ import java.util.Base64
 class MainActivity : AppCompatActivity() {
 
     private var permissionRefreshTick by mutableIntStateOf(0)
+    private var suppressNextAutoLock: Boolean = false
+    private val importScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val phoneStateLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -218,8 +224,44 @@ class MainActivity : AppCompatActivity() {
                                         } finally {
                                             rawPassphrase.fill(0)
                                         }
+                                        // Only flush encrypted queues into the REAL vault (plausible deniability for Decoy)
+                                        if (mode == VaultMode.REAL &&
+                                            (prefs.pendingIntruderLogs.isNotEmpty() || prefs.pendingImports.isNotEmpty())
+                                        ) {
+                                            val latest = app.prefsStore.prefsFlow.first()
+                                            for (log in latest.pendingIntruderLogs) {
+                                                openedDb.intruderLogDao().insert(
+                                                    IntruderLogEntity(
+                                                        timestampMillis = log.timestampMillis,
+                                                        targetSurface = log.targetSurface,
+                                                        failedAttempts = log.failedAttempts,
+                                                        photoBlobName = log.photoBlobName
+                                                    )
+                                                )
+                                            }
+                                            for (imp in latest.pendingImports) {
+                                                openedDb.vaultItemDao().insert(
+                                                    VaultItemEntity(
+                                                        folderId = imp.folderId,
+                                                        mediaType = imp.mediaType,
+                                                        originalName = imp.originalName,
+                                                        mimeType = imp.mimeType,
+                                                        blobFileName = imp.blobFileName,
+                                                        thumbFileName = imp.thumbFileName,
+                                                        sizeBytes = imp.sizeBytes,
+                                                        durationMillis = imp.durationMillis,
+                                                        addedAtMillis = imp.addedAtMillis
+                                                    )
+                                                )
+                                            }
+                                        }
                                         app.prefsStore.update {
-                                            it.copy(failedAttempts = 0, lockoutUntilMillis = 0L)
+                                            it.copy(
+                                                failedAttempts = 0,
+                                                lockoutUntilMillis = 0L,
+                                                pendingIntruderLogs = if (mode == VaultMode.REAL) emptyList() else it.pendingIntruderLogs,
+                                                pendingImports = if (mode == VaultMode.REAL) emptyList() else it.pendingImports
+                                            )
                                         }
                                         withContext(Dispatchers.Main) {
                                             activeDb = openedDb
@@ -237,15 +279,17 @@ class MainActivity : AppCompatActivity() {
                                         if (prefs.intruderSelfieEnabled && PinHasher.shouldCaptureIntruderSelfie(nextFails)) {
                                             withContext(Dispatchers.Main) {
                                                 app.intruderCameraCapture.captureEncryptedSelfie(this@MainActivity) { blob ->
-                                                    // Stored encrypted; logged when real vault opens or in memory
-                                                    if (blob != null) {
-                                                        scope.launch(Dispatchers.IO) {
-                                                            app.activeDatabaseOrNull()?.intruderLogDao()?.insert(
-                                                                IntruderLogEntity(
-                                                                    targetSurface = "CalculatorGate",
-                                                                    failedAttempts = nextFails,
-                                                                    photoBlobName = blob
-                                                                )
+                                                    val nowTs = System.currentTimeMillis()
+                                                    importScope.launch {
+                                                        app.prefsStore.update { curr ->
+                                                            curr.copy(
+                                                                pendingIntruderLogs = curr.pendingIntruderLogs +
+                                                                    PendingIntruderLog(
+                                                                        timestampMillis = nowTs,
+                                                                        targetSurface = "CalculatorGate",
+                                                                        failedAttempts = nextFails,
+                                                                        photoBlobName = blob
+                                                                    )
                                                             )
                                                         }
                                                     }
@@ -314,24 +358,36 @@ class MainActivity : AppCompatActivity() {
                                     blobsDir = app.blobsDir,
                                     streamCipher = app.streamCipher,
                                     onImportUris = { uris, folderId, onDeleteIntent ->
-                                        scope.launch {
-                                            val importedUris = mutableListOf<android.net.Uri>()
-                                            for (uri in uris) {
-                                                runCatching {
-                                                    val out = app.mediaImportManager.importUri(uri, db.vaultItemDao(), folderId)
-                                                    if (out.canRequestDelete) importedUris += out.sourceUri
-                                                }
-                                            }
-                                            if (importedUris.isNotEmpty() && onDeleteIntent != null) {
-                                                app.mediaImportManager.createDeleteRequestIntent(importedUris)?.let(onDeleteIntent)
-                                            }
+                                        if (onDeleteIntent == null) {
+                                            MediaImportWorker.enqueue(this@MainActivity, uris, folderId)
                                             Toast.makeText(
                                                 this@MainActivity,
-                                                "Encrypted ${uris.size} item(s)",
+                                                "Encrypting ${uris.size} file(s) in background…",
                                                 Toast.LENGTH_SHORT
                                             ).show()
+                                        } else {
+                                            importScope.launch {
+                                                val importedUris = mutableListOf<android.net.Uri>()
+                                                for (uri in uris) {
+                                                    runCatching {
+                                                        val out = app.mediaImportManager.importUri(uri, db.vaultItemDao(), folderId)
+                                                        if (out.canRequestDelete) importedUris += out.sourceUri
+                                                    }
+                                                }
+                                                withContext(Dispatchers.Main) {
+                                                    if (importedUris.isNotEmpty()) {
+                                                        app.mediaImportManager.createDeleteRequestIntent(importedUris)?.let(onDeleteIntent)
+                                                    }
+                                                    Toast.makeText(
+                                                        this@MainActivity,
+                                                        "Encrypted ${uris.size} item(s)",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            }
                                         }
                                     },
+                                    onBeforeExternalLaunch = { suppressNextAutoLock = true },
                                     onMoveToTrash = { item ->
                                         scope.launch(Dispatchers.IO) {
                                             db.vaultItemDao().setTrashedAt(item.id, System.currentTimeMillis())
@@ -435,9 +491,11 @@ class MainActivity : AppCompatActivity() {
                                         scope.launch { app.prefsStore.update { it.copy(callLockEnabled = enabled) } }
                                     },
                                     onRequestPhoneStatePermission = {
+                                        suppressNextAutoLock = true
                                         phoneStateLauncher.launch(Manifest.permission.READ_PHONE_STATE)
                                     },
                                     onOpenOverlaySettings = {
+                                        suppressNextAutoLock = true
                                         runCatching { startActivity(VaultPermissionChecker.overlaySettingsIntent(this@MainActivity)) }
                                     }
                                 )
@@ -447,6 +505,8 @@ class MainActivity : AppCompatActivity() {
                                     permissionsState = permissionsState,
                                     intruderLogs = intruderLogs,
                                     backupStatusMessage = backupStatusMessage,
+                                    imageLoader = app.zeroLeakImageLoader,
+                                    onBeforeExternalLaunch = { suppressNextAutoLock = true },
                                     onSelectDisguiseAlias = { alias ->
                                         scope.launch {
                                             app.prefsStore.update { it.copy(activeDisguiseAlias = alias) }
@@ -467,6 +527,7 @@ class MainActivity : AppCompatActivity() {
                                     onToggleIntruderSelfie = { enabled ->
                                         scope.launch {
                                             if (enabled && !permissionsState.hasCameraPermission) {
+                                                suppressNextAutoLock = true
                                                 cameraLauncher.launch(Manifest.permission.CAMERA)
                                             }
                                             app.prefsStore.update { it.copy(intruderSelfieEnabled = enabled) }
@@ -586,6 +647,7 @@ class MainActivity : AppCompatActivity() {
                                         }
                                     },
                                     onRequestPermissionsAction = { action ->
+                                        suppressNextAutoLock = true
                                         when (action) {
                                             PermissionAction.USAGE_ACCESS -> runCatching {
                                                 startActivity(VaultPermissionChecker.usageAccessIntent())
@@ -624,11 +686,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        suppressNextAutoLock = false
         permissionRefreshTick++
     }
 
     override fun onStop() {
         super.onStop()
+        if (suppressNextAutoLock) {
+            return
+        }
         // Auto-lock and zeroize DB passphrases from RAM when leaving the app (skipping config changes)
         if (!isChangingConfigurations) {
             (application as VaultShieldApplication).lockVault()

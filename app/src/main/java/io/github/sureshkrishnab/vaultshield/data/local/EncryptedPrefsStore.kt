@@ -50,6 +50,27 @@ enum class ThemeMode(val label: String) {
 }
 
 @Serializable
+data class PendingIntruderLog(
+    val timestampMillis: Long,
+    val targetSurface: String,
+    val failedAttempts: Int,
+    val photoBlobName: String? = null
+)
+
+@Serializable
+data class PendingVaultItemImport(
+    val folderId: Long? = null,
+    val mediaType: String,
+    val originalName: String,
+    val mimeType: String,
+    val blobFileName: String,
+    val thumbFileName: String? = null,
+    val sizeBytes: Long = 0L,
+    val durationMillis: Long = 0L,
+    val addedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
 data class VaultPrefsData(
     val isSetupComplete: Boolean = false,
     val primaryPinHash: String = "",
@@ -77,7 +98,9 @@ data class VaultPrefsData(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val failedAttempts: Int = 0,
     val lockoutUntilMillis: Long = 0L,
-    val lastScreenOffMillis: Long = 0L
+    val lastScreenOffMillis: Long = 0L,
+    val pendingIntruderLogs: List<PendingIntruderLog> = emptyList(),
+    val pendingImports: List<PendingVaultItemImport> = emptyList()
 )
 
 private class EncryptedVaultPrefsSerializer(

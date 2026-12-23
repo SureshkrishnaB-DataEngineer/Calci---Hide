@@ -40,7 +40,10 @@ class EncryptedMediaDataSource(
         channel = ch
         openedUri = uri
 
-        val totalSize = ch.size()
+        // Tink's SeekableByteChannelDecrypter requires at least one read() before size() is known.
+        val primeBuf = ByteBuffer.allocate(1)
+        val primed = ch.read(primeBuf)
+        val totalSize = if (primed <= 0) 0L else ch.size()
         if (dataSpec.position > totalSize) {
             throw EOFException("Position ${dataSpec.position} past end $totalSize")
         }

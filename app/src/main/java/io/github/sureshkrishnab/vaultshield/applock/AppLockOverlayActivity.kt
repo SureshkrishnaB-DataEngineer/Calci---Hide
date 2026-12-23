@@ -126,13 +126,30 @@ class AppLockOverlayActivity : AppCompatActivity() {
                                 if (p.intruderSelfieEnabled && PinHasher.shouldCaptureIntruderSelfie(nextFails)) {
                                     app.intruderCameraCapture.captureEncryptedSelfie(this@AppLockOverlayActivity) { blob ->
                                         scope.launch(Dispatchers.IO) {
-                                            app.activeDatabaseOrNull()?.intruderLogDao()?.insert(
-                                                IntruderLogEntity(
-                                                    targetSurface = "AppLock:$targetLabel",
-                                                    failedAttempts = nextFails,
-                                                    photoBlobName = blob
+                                            val nowTs = System.currentTimeMillis()
+                                            val active = app.activeDatabaseOrNull()
+                                            if (active != null && app.sessionLockManager.vaultMode.value == io.github.sureshkrishnab.vaultshield.security.VaultMode.REAL) {
+                                                active.intruderLogDao().insert(
+                                                    IntruderLogEntity(
+                                                        timestampMillis = nowTs,
+                                                        targetSurface = "AppLock:$targetLabel",
+                                                        failedAttempts = nextFails,
+                                                        photoBlobName = blob
+                                                    )
                                                 )
-                                            )
+                                            } else {
+                                                app.prefsStore.update { curr ->
+                                                    curr.copy(
+                                                        pendingIntruderLogs = curr.pendingIntruderLogs +
+                                                            io.github.sureshkrishnab.vaultshield.data.local.PendingIntruderLog(
+                                                                timestampMillis = nowTs,
+                                                                targetSurface = "AppLock:$targetLabel",
+                                                                failedAttempts = nextFails,
+                                                                photoBlobName = blob
+                                                            )
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -169,7 +186,7 @@ class AppLockOverlayActivity : AppCompatActivity() {
             AppLockMonitorService.markAppUnlocked(targetPackage)
         }
         finish()
-        overridePendingTransition(0, 0)
+        disableExitTransition()
     }
 
     private fun goHomeAndFinish() {
@@ -179,7 +196,16 @@ class AppLockOverlayActivity : AppCompatActivity() {
         }
         runCatching { startActivity(homeIntent) }
         finish()
-        overridePendingTransition(0, 0)
+        disableExitTransition()
+    }
+
+    private fun disableExitTransition() {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
     }
 
     private fun resolveAppLabel(pkg: String): String {

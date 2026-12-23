@@ -1,6 +1,7 @@
 package io.github.sureshkrishnab.vaultshield.calllock
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -16,6 +17,7 @@ import android.widget.Button
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.biometric.BiometricManager
 import io.github.sureshkrishnab.vaultshield.VaultShieldApplication
 import io.github.sureshkrishnab.vaultshield.security.PinHasher
 import kotlinx.coroutines.CoroutineScope
@@ -23,32 +25,34 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.lang.ref.WeakReference
 
 /**
  * Manages the full-screen TYPE_APPLICATION_OVERLAY lock screen shown during RINGING state.
- * Hides caller ID and native Answer controls until a valid PIN is entered; auto-dismisses
- * on IDLE / OFFHOOK so no call is ever stuck behind an overlay.
+ * Hides caller ID and native Answer controls until a valid PIN or biometric unlock completes;
+ * auto-dismisses on IDLE / OFFHOOK so no call is ever stuck behind an overlay.
  */
 object CallLockOverlayManager {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
-    private var overlayView: View? = null
+    private var overlayViewRef: WeakReference<View>? = null
 
     val isShowing: Boolean
-        get() = overlayView != null
+        get() = overlayViewRef?.get() != null
 
     fun showOverlay(context: Context) {
         val appContext = context.applicationContext
         if (!Settings.canDrawOverlays(appContext)) return
 
         mainHandler.post {
-            if (overlayView != null) return@post
+            if (overlayViewRef?.get() != null) return@post
             val windowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
                 ?: return@post
 
             val view = buildOverlayView(appContext)
+            @Suppress("DEPRECATION")
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -65,7 +69,7 @@ object CallLockOverlayManager {
 
             runCatching {
                 windowManager.addView(view, params)
-                overlayView = view
+                overlayViewRef = WeakReference(view)
             }
         }
     }
@@ -73,8 +77,9 @@ object CallLockOverlayManager {
     fun dismissOverlay(context: Context) {
         val appContext = context.applicationContext
         mainHandler.post {
-            val existing = overlayView ?: return@post
-            overlayView = null
+            val existing = overlayViewRef?.get()
+            overlayViewRef = null
+            if (existing == null) return@post
             val windowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
             runCatching { windowManager?.removeViewImmediate(existing) }
         }
@@ -111,7 +116,7 @@ object CallLockOverlayManager {
         root.addView(title)
 
         val subtitle = TextView(context).apply {
-            text = "Enter your PIN to view caller & answer"
+            text = "Enter your PIN or use biometrics to answer"
             setTextColor(Color.parseColor("#94A3B8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             gravity = Gravity.CENTER
@@ -220,12 +225,51 @@ object CallLockOverlayManager {
         }
         root.addView(keypad)
 
+        // Optional Biometric unlock button launching translucent BiometricPrompt trampoline
+        val biometricReady = BiometricManager.from(context)
+            .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
+            BiometricManager.BIOMETRIC_SUCCESS
+        if (biometricReady) {
+            val bioBtn = Button(context).apply {
+                text = "Unlock with Biometric"
+                setTextColor(Color.parseColor("#062320"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = Typeface.DEFAULT_BOLD
+                background = okBg.constantState?.newDrawable()
+                contentDescription = "Unlock incoming call with biometric"
+                visibility = View.GONE
+                setOnClickListener {
+                    val intent = Intent(context, CallLockBiometricActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    }
+                    runCatching { context.startActivity(intent) }
+                }
+            }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = 32
+            }
+            root.addView(bioBtn, lp)
+
+            val app = context.applicationContext as? VaultShieldApplication
+            if (app != null) {
+                CoroutineScope(Dispatchers.Main).launch {
+                    val enabled = runCatching { app.prefsStore.prefsFlow.first().biometricEnabled }.getOrDefault(false)
+                    if (enabled && overlayViewRef?.get() === root) {
+                        bioBtn.visibility = View.VISIBLE
+                    }
+                }
+            }
+        }
+
         val dismissHint = TextView(context).apply {
             text = "Emergency-safe: auto-clears if call is missed or ended"
             setTextColor(Color.parseColor("#64748B"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
-            setPadding(0, 36, 0, 0)
+            setPadding(0, 32, 0, 0)
         }
         root.addView(dismissHint)
 

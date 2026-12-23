@@ -110,4 +110,73 @@ class EncryptedBackupManagerTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun export_rejectsOversizedManifestOver5Mb() {
+        val hugeBody = "A".repeat(EncryptedBackupManager.MAX_MANIFEST_BYTES + 1024)
+        val manifest = VaultBackupManifest(
+            notes = listOf(VaultBackupNote("huge", hugeBody, 1_700_000_000_000L))
+        )
+        EncryptedBackupManager.exportPlainPayloadForTest(
+            passphrase = "StrongPassword123!",
+            outputStream = ByteArrayOutputStream(),
+            manifest = manifest,
+            blobs = emptyMap(),
+            iterations = 1_000
+        )
+    }
+
+    @Test
+    fun exportBackup_withTinkStreamingAead_roundTripsCleanly() {
+        val tempRoot = Files.createTempDirectory("pvault_tink_test").toFile()
+        try {
+            com.google.crypto.tink.streamingaead.StreamingAeadConfig.register()
+            val handle = com.google.crypto.tink.KeysetHandle.generateNew(
+                com.google.crypto.tink.KeyTemplates.get("AES256_GCM_HKDF_4KB")
+            )
+            val streamingAead = handle.getPrimitive(
+                com.google.crypto.tink.RegistryConfiguration.get(),
+                com.google.crypto.tink.StreamingAead::class.java
+            )
+            val cipher = io.github.sureshkrishnab.vaultshield.security.VaultStreamCipher(streamingAead)
+            val blobsDir = File(tempRoot, "blobs").apply { mkdirs() }
+            val payload = ByteArray(150_000) { (it % 251).toByte() }
+            val blobName = "video_test.enc"
+            cipher.encryptBytes(payload, File(blobsDir, blobName), blobName)
+
+            val item = io.github.sureshkrishnab.vaultshield.data.local.VaultItemEntity(
+                id = 1L,
+                mediaType = "VIDEO",
+                originalName = "clip.mp4",
+                mimeType = "video/mp4",
+                blobFileName = blobName,
+                sizeBytes = payload.size.toLong()
+            )
+            val out = ByteArrayOutputStream()
+            EncryptedBackupManager.exportBackup(
+                passphrase = "StrongPassword123!",
+                outputStream = out,
+                folders = emptyList(),
+                items = listOf(item),
+                notes = emptyList(),
+                blobsDir = blobsDir,
+                streamCipher = cipher,
+                iterations = 1_000
+            )
+
+            val restoreDir = File(tempRoot, "restored").apply { mkdirs() }
+            val parsed = EncryptedBackupManager.importToStaging(
+                passphrase = "StrongPassword123!",
+                inputStream = ByteArrayInputStream(out.toByteArray()),
+                cacheParentDir = tempRoot
+            ) { name, stream, dest ->
+                cipher.encryptStream(stream, dest, name)
+            }
+            EncryptedBackupManager.commitStagedBlobs(parsed, restoreDir)
+            val decrypted = cipher.decryptToMemory(File(restoreDir, blobName), blobName)
+            assertArrayEquals(payload, decrypted)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }
